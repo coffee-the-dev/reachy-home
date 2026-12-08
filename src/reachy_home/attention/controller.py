@@ -39,6 +39,9 @@ _SOUND_MIN_INTERVAL_S = 3.0
 # After the thrash guard trips, the gaze is held still this long.
 _THRASH_HOLD_S = 5.0
 _EVENTS_KEPT = 80
+# On stop, wait this long at most for the gaze to come home (150° at the body's speed limit, braking included).
+_HOME_TIMEOUT_S = 5.0
+_HOME_RAD = math.radians(2.0)
 
 
 class AttentionController:
@@ -153,13 +156,18 @@ class AttentionController:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop both threads and hand the gaze back to straight ahead."""
+        """Stop both threads and bring the gaze back to straight ahead, at its own speed."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
         self._detection.stop()
         self._movement_manager.set_gaze(None)
+        # Arrive before the movement loop stops: the daemon then returns the robot to zero in one second, which from
+        # far round swings the body at twice its speed limit.
+        deadline = time.monotonic() + _HOME_TIMEOUT_S
+        while time.monotonic() < deadline and max(map(abs, self._movement_manager.gaze_state())) > _HOME_RAD:
+            time.sleep(TICK_S)
 
     def _receive_people(self, people: list[Person]) -> None:
         with self._lock:

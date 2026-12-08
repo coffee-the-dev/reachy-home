@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import reachy_home.attention.controller as controller_mod
 from reachy_home.attention_routes import register_attention_methods
 from reachy_home.attention.settings import AttentionSettings
 from reachy_home.attention.controller import AttentionController
@@ -92,8 +93,9 @@ def test_speech_flagged_only_by_the_mic_array_is_not_followed() -> None:
     assert state["sound"]["last"] is None
 
 
-def test_a_thrashing_body_trips_the_guard_and_holds_still() -> None:
+def test_a_thrashing_body_trips_the_guard_and_holds_still(monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever drives it, a body swinging wildly is stopped: attention holds the gaze and logs why."""
+    monkeypatch.setattr(controller_mod, "_HOME_TIMEOUT_S", 0.0)  # it swings forever, so it never comes home
     movement = _movement()
     swing = iter(range(10**6))
     movement.gaze_state.side_effect = lambda: (0.0, 0.0, 1.5 if next(swing) % 2 else -1.5)
@@ -104,6 +106,19 @@ def test_a_thrashing_body_trips_the_guard_and_holds_still() -> None:
     assert state["mode"] == "holding"
     assert any(event["kind"] == "guard" for event in state["events"])
     assert state["focus"]["mode_ends_in_s"] > 0
+
+
+def test_stopping_waits_for_the_gaze_to_come_home() -> None:
+    """Stop hands the gaze back and returns once it is home, so nothing faster finishes the turn after the app."""
+    movement = _movement()
+    poses = iter([(1.0, 0.0, 1.0), (0.5, 0.0, 0.6), (0.1, 0.0, 0.2), (0.0, 0.0, 0.0)])
+    movement.gaze_state.side_effect = lambda: next(poses, (0.0, 0.0, 0.0))
+    controller = AttentionController(_robot(None), movement, SETTINGS)
+
+    controller.stop()
+
+    movement.set_gaze.assert_called_with(None)
+    assert next(poses, None) is None
 
 
 def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:
