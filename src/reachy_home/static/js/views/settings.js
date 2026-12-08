@@ -524,6 +524,7 @@ function buildAttentionSection() {
   const submitButton = h("button", { type: "submit", class: "btn btn--primary", disabled: "disabled" }, "Save attention settings");
   const form = h("form", { class: "settings-form" },
     ...groups.flatMap((group) => group.elements), state,
+    h("a", { href: "#/attention", class: "settings-hint" }, "Open the live attention diagnostics →"),
     h("div", { class: "settings-actions" }, submitButton), status);
   const element = h("section", { class: "settings-section" }, h("h2", { class: "settings-section-title" }, "Attention"), form);
 

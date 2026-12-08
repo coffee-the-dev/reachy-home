@@ -1,0 +1,85 @@
+import time
+from unittest.mock import MagicMock
+from collections.abc import Callable
+
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from reachy_home.attention_routes import register_attention_methods
+from reachy_home.attention.settings import AttentionSettings
+from reachy_home.attention.controller import AttentionController
+from reachy_home.attention.perception import DetectionView
+
+
+def _robot(doa: tuple[float, bool] | None) -> MagicMock:
+    """Return a robot whose mic array keeps reading ``doa`` and whose head looks straight ahead."""
+    robot = MagicMock()
+    robot.media.get_DoA.return_value = doa
+    robot.get_current_head_pose.return_value = np.eye(4)
+    return robot
+
+
+def _movement(speaking: bool) -> MagicMock:
+    movement = MagicMock()
+    movement.is_speaking.return_value = speaking
+    movement.gaze_state.return_value = (0.0, 0.0, 0.0)
+    return movement
+
+
+def _run_until(controller: AttentionController, done: Callable[[dict], bool], timeout: float = 2.0) -> dict:
+    """Run the controller until ``done(debug())`` or the timeout, and return the last debug state."""
+    controller.start()
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not done(controller.debug()):
+            time.sleep(0.02)
+        return controller.debug()
+    finally:
+        controller.stop()
+
+
+# Following people is off so the tests never reach the detect service.
+SETTINGS = AttentionSettings(tracking_enabled=False)
+
+
+def test_speech_to_the_left_turns_the_robot_and_shows_up_in_the_diagnostics() -> None:
+    """Speech placed by the mic array switches to the sound mode, and the page sees the reading, decision and event."""
+    controller = AttentionController(_robot((0.0, True)), _movement(speaking=False), SETTINGS)
+
+    state = _run_until(controller, lambda state: state["mode"] == "sound")
+
+    assert state["mode"] == "sound"
+    assert state["focus"]["target_yaw_deg"] == pytest.approx(90.0)
+    assert state["sound"]["doa"]["speech"] is True
+    assert state["sound"]["last"]["trigger"] == "speech"
+    assert [event["kind"] for event in state["events"]][:2] == ["sound", "mode"]
+
+
+def test_the_robots_own_voice_is_heard_but_not_followed() -> None:
+    """While the robot speaks, the reading is shown with the reason it was ignored, and the gaze stays put."""
+    controller = AttentionController(_robot((0.0, True)), _movement(speaking=True), SETTINGS)
+
+    state = _run_until(controller, lambda state: "own voice" in state["sound"]["status"])
+
+    assert "own voice" in state["sound"]["status"]
+    assert state["mode"] == "rest"
+    assert state["sound"]["last"] is None
+
+
+def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:
+    """The diagnostics frame is the JPEG last sent to the detect service, or no content before the first."""
+    attention = MagicMock()
+    attention.last_view.return_value = None
+    app = FastAPI()
+    register_attention_methods(MagicMock(), attention, MagicMock(), app=app)
+    client = TestClient(app)
+
+    assert client.get("/api/attention/frame.jpg").status_code == 204
+
+    attention.last_view.return_value = DetectionView(b"\xff\xd8jpeg", 640, 480, [], 0.0)
+    response = client.get("/api/attention/frame.jpg")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.content == b"\xff\xd8jpeg"

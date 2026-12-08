@@ -5,6 +5,7 @@ import time
 import logging
 import threading
 from typing import Any
+from collections import deque
 from dataclasses import replace
 
 import numpy as np
@@ -13,7 +14,7 @@ from reachy_mini import ReachyMini
 from reachy_home.streaming import audio_to_float32
 from reachy_home.attention.focus import Focus, Person
 from reachy_home.attention.settings import AttentionSettings
-from reachy_home.attention.perception import DetectionStream, sound_yaw
+from reachy_home.attention.perception import Sighting, DetectionView, DetectionStream, sound_yaw
 
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,8 @@ _LOUD_FOR_S = 0.3
 _SPEECH_TAIL_S = 0.6
 # At most one turn toward the same sound this often.
 _SOUND_REPEAT_S = 1.5
+_SOUND_REPEAT_RAD = math.radians(30.0)
+_EVENTS_KEPT = 80
 
 
 class AttentionController:
@@ -37,12 +40,18 @@ class AttentionController:
         self._settings = settings
         self._lock = threading.Lock()
         self._people: list[Person] | None = None
-        self._loud_at = -math.inf
         self._focus = Focus(settings, time.monotonic())
         self._detection = DetectionStream(robot, lambda: self._settings, self._receive_people)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._doa_available = True
+        # What the diagnostics page shows; written by the attention thread and the audio loop.
+        self._loud_at = -math.inf
+        self._level_dbfs: float | None = None
+        self._doa: tuple[float, bool, float, float] | None = None  # angle, speech, world yaw, monotonic time
+        self._last_sound: tuple[float, float, str] | None = None  # monotonic time, world yaw, trigger
+        self._sound_status = "not listening yet"
+        self._mode_since = time.monotonic()
+        self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_KEPT)
 
     @property
     def settings(self) -> AttentionSettings:
@@ -67,7 +76,42 @@ class AttentionController:
             **self._settings.to_dict(),
             "mode": self._focus.mode,
             "detector": self._detection.state,
-            "sound_available": self._doa_available,
+            "sound_available": self._doa is not None,
+        }
+
+    def last_view(self) -> DetectionView | None:
+        """Return the last frame sent to the detect service and what it found."""
+        return self._detection.view
+
+    def debug(self) -> dict[str, Any]:
+        """Return everything attention knows right now, for the diagnostics page; angles in degrees."""
+        now = time.monotonic()
+        settings = self._settings
+        detection = self._detection
+        view = detection.view
+        yaw, pitch, body = self._movement_manager.gaze_state()
+        with self._lock:
+            events = list(self._events)
+        return {
+            "settings": settings.to_dict(),
+            "mode": self._focus.mode,
+            "mode_for_s": now - self._mode_since,
+            "focus": self._focus.snapshot(now),
+            "gaze": {"yaw_deg": math.degrees(yaw), "pitch_deg": math.degrees(pitch), "body_deg": math.degrees(body)},
+            "robot_speaking": self._movement_manager.is_speaking(),
+            "detector": {
+                "state": detection.state,
+                "last_error": detection.last_error,
+                "frames": detection.frames,
+                "fps": detection.fps,
+                "round_trip_ms": detection.round_trip_ms,
+                "server_ms": detection.server_ms,
+                "answer_age_s": None if view is None else now - view.at,
+                "image": None if view is None else {"width": view.width, "height": view.height},
+                "people": [] if view is None else [_describe_sighting(sight, settings) for sight in view.sightings],
+            },
+            "sound": self._describe_sound(now),
+            "events": events,
         }
 
     def hear(self, frame: Any) -> None:
@@ -76,7 +120,8 @@ class AttentionController:
         if samples.size == 0:
             return
         rms = float(np.sqrt(np.mean(np.square(samples))))
-        if rms > 0 and 20 * math.log10(rms) > self._settings.noise_threshold_dbfs:
+        self._level_dbfs = 20 * math.log10(rms) if rms > 0 else -120.0
+        if self._level_dbfs > self._settings.noise_threshold_dbfs:
             self._loud_at = time.monotonic()
 
     def start(self) -> None:
@@ -99,9 +144,14 @@ class AttentionController:
         with self._lock:
             self._people = people
 
+    def _log(self, kind: str, text: str) -> None:
+        with self._lock:
+            self._events.append({"at": time.time(), "kind": kind, "text": text})
+
     def _run(self) -> None:
-        last_sound: tuple[float, float] | None = None  # (time, yaw)
         speaking_until = -math.inf
+        # A sound can hand the gaze from one person to another within a tick: log who is followed, not just the mode.
+        focus_on: tuple[str, object] = (self._focus.mode, None)
         while not self._stop.wait(TICK_S):
             now = time.monotonic()
             settings = self._settings
@@ -113,15 +163,7 @@ class AttentionController:
             busy = self._movement_manager.is_speaking()
             if busy:
                 speaking_until = now + _SPEECH_TAIL_S
-            heard: float | None = None
-            if settings.sound_turn_enabled and now > speaking_until:
-                heard = self._sound(now)
-                if heard is not None and last_sound is not None:
-                    repeat_time, repeat_yaw = last_sound
-                    if now - repeat_time < _SOUND_REPEAT_S and abs(heard - repeat_yaw) < math.radians(30.0):
-                        heard = None
-                if heard is not None:
-                    last_sound = (now, heard)
+            heard = self._listen(now, settings, robot_speaking=now <= speaking_until)
 
             try:
                 gaze = self._focus.update(now, people, heard, busy)
@@ -130,17 +172,89 @@ class AttentionController:
                 gaze = None
             self._movement_manager.set_gaze(gaze)
 
-    def _sound(self, now: float) -> float | None:
-        """Return the world yaw of speech or a loud sound heard now, if the mic array places it."""
+            now_on = (self._focus.mode, self._focus.snapshot(now)["track_id"])
+            if now_on != focus_on:
+                if now_on[0] != focus_on[0]:
+                    self._mode_since = now
+                focus_on = now_on
+                self._log("mode", self._describe_mode())
+
+    def _listen(self, now: float, settings: AttentionSettings, robot_speaking: bool) -> float | None:
+        """Read the mic array; return the world yaw of a sound to turn toward, noting why when there is none."""
         try:
             reading = self._robot.media.get_DoA()
         except Exception as e:
             logger.debug("Mic array read failed: %s", e)
             reading = None
-        self._doa_available = reading is not None
         if reading is None:
+            self._doa, self._sound_status = None, "no reading from the mic array"
             return None
         angle, speech = reading
-        if not speech and now - self._loud_at > _LOUD_FOR_S:
+        yaw = sound_yaw(angle, self._robot.get_current_head_pose())
+        self._doa = (angle, speech, yaw, now)
+
+        loud = now - self._loud_at <= _LOUD_FOR_S
+        if not (speech or loud):
+            self._sound_status = "quiet"
             return None
-        return sound_yaw(angle, self._robot.get_current_head_pose())
+        trigger = "speech" if speech else "noise"
+        if not settings.sound_turn_enabled:
+            self._sound_status = f"heard {trigger}; turning toward sounds is off"
+            return None
+        if robot_speaking:
+            self._sound_status = f"heard {trigger}; ignored as the robot's own voice"
+            return None
+        last = self._last_sound
+        if last is not None and now - last[0] < _SOUND_REPEAT_S and abs(yaw - last[1]) < _SOUND_REPEAT_RAD:
+            self._sound_status = f"heard {trigger}; same sound as {now - last[0]:.1f} s ago"
+            return None
+        self._last_sound = (now, yaw, trigger)
+        self._sound_status = f"turned toward {trigger}"
+        self._log("sound", f"{trigger} at {math.degrees(yaw):+.0f}°")
+        return yaw
+
+    def _describe_sound(self, now: float) -> dict[str, Any]:
+        doa = self._doa
+        last = self._last_sound
+        return {
+            "doa": None
+            if doa is None
+            else {
+                "angle_deg": math.degrees(doa[0]),
+                "speech": doa[1],
+                "yaw_deg": math.degrees(doa[2]),
+                "age_s": now - doa[3],
+            },
+            "level_dbfs": self._level_dbfs,
+            "threshold_dbfs": self._settings.noise_threshold_dbfs,
+            "loud": now - self._loud_at <= _LOUD_FOR_S,
+            "status": self._sound_status,
+            "last": None
+            if last is None
+            else {"yaw_deg": math.degrees(last[1]), "trigger": last[2], "age_s": now - last[0]},
+        }
+
+    def _describe_mode(self) -> str:
+        focus = self._focus.snapshot(time.monotonic())
+        target = f"{focus['target_yaw_deg']:+.0f}°"
+        descriptions = {
+            "tracking": f"following person #{focus['track_id']} at {target}",
+            "searching": f"searching toward {target}",
+            "sound": f"turning to a sound at {target}",
+            "scanning": f"scanning ±{self._settings.idle_scan_range_deg:.0f}°",
+            "rest": f"resting at {target}",
+        }
+        return descriptions.get(self._focus.mode, self._focus.mode)
+
+
+def _describe_sighting(sight: Sighting, settings: AttentionSettings) -> dict[str, Any]:
+    return {
+        "track_id": sight.person.track_id,
+        "confidence": sight.confidence,
+        "used": sight.confidence >= settings.min_confidence,
+        "box": sight.box,
+        "aim": sight.aim,
+        "from_face": sight.from_face,
+        "yaw_deg": math.degrees(sight.person.yaw),
+        "pitch_deg": math.degrees(sight.person.pitch),
+    }

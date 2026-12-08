@@ -93,6 +93,22 @@ class Focus:
             self._target = Gaze(0.0, 0.0)
         return self._target
 
+    def snapshot(self, now: float) -> dict[str, float | int | None]:
+        """Return the target and the timers that drive the next change of mode, for diagnostics."""
+        settings = self.settings
+        quiet_for = now - self._active_at
+        timed = self.mode in ("searching", "sound")
+        waiting_to_scan = settings.idle_scan_enabled and self.mode == "rest"
+        return {
+            "target_yaw_deg": math.degrees(self._target.yaw),
+            "target_pitch_deg": math.degrees(self._target.pitch),
+            "track_id": self._person.track_id if self._person is not None else None,
+            "person_speed_deg_s": math.degrees(self._yaw_speed),
+            "mode_ends_in_s": max(0.0, self._until - now) if timed else None,
+            "quiet_for_s": quiet_for,
+            "scan_in_s": max(0.0, settings.idle_scan_after_s - quiet_for) if waiting_to_scan else None,
+        }
+
     def _pick(self, people: list[Person]) -> Person | None:
         """Keep following the same track; otherwise take whoever is nearest where the robot looks (or listens)."""
         if self._person is not None and self._person.track_id is not None:

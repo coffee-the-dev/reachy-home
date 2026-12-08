@@ -1,8 +1,10 @@
-"""JSON-RPC methods for the attention settings: sound turning, following people and the idle scan."""
+"""JSON-RPC methods for the attention settings and diagnostics, and the diagnostics camera frame over HTTP."""
 
 import logging
 from typing import Any
 from collections.abc import Callable
+
+from fastapi import FastAPI, Response
 
 from reachy_mini.io.jsonrpc import JsonRpcError
 from reachy_mini.apps.jsonrpc_server import JsonRpcServer
@@ -17,8 +19,9 @@ def register_attention_methods(
     rpc: JsonRpcServer,
     attention: AttentionController,
     persist: Callable[[dict[str, Any]], None],
+    app: FastAPI | None = None,
 ) -> None:
-    """Register attention.get and attention.set; a change applies on the next tick and is saved."""
+    """Register attention.get, attention.set and attention.debug, and GET /api/attention/frame.jpg on ``app``."""
 
     def _get(_params: dict[str, Any]) -> dict[str, Any]:
         return attention.describe()
@@ -35,3 +38,13 @@ def register_attention_methods(
 
     rpc.register("attention.get", _get)
     rpc.register("attention.set", _set)
+    rpc.register("attention.debug", lambda _params: attention.debug())
+
+    if app is not None:
+
+        @app.get("/api/attention/frame.jpg")
+        def _frame() -> Response:
+            view = attention.last_view()
+            if view is None:
+                return Response(status_code=204)
+            return Response(view.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

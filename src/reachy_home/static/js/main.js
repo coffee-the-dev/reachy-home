@@ -14,6 +14,7 @@ import { mountTalkView } from "./views/talk.js";
 import { mountSettingsView } from "./views/settings.js";
 import { mountToolsView } from "./views/tools.js";
 import { mountAccessoryView } from "./views/accessory.js";
+import { mountAttentionView } from "./views/attention.js";
 
 const SETTINGS_RETURN_KEY = "settings-return-route";
 
@@ -63,6 +64,7 @@ function boot() {
       [ROUTES.SETTINGS]: (ctx) => mountSettingsView({ ...ctx, navigate: router.navigate }),
       [ROUTES.TOOLS]: (ctx) => mountToolsView(ctx),
       [ROUTES.ACCESSORY]: (ctx) => mountAccessoryView(ctx),
+      [ROUTES.ATTENTION]: (ctx) => mountAttentionView(ctx),
     },
     { fallback: ROUTES.TALK, outlet, onRouteChange: syncHeaderForRoute }
   );
@@ -70,6 +72,7 @@ function boot() {
   // Settings is an overlay: closing it returns to where it was opened
   let settingsReturn = readSettingsReturn();
   const tools = $('[data-action="open-tools"]');
+  const attention = $('[data-action="open-attention"]');
   if (tools) {
     tools.addEventListener("click", (event) => {
       event.preventDefault();
@@ -131,6 +134,12 @@ function boot() {
       tools.classList.toggle("is-active", onTools);
       if (onTools) tools.setAttribute("aria-current", "page");
       else tools.removeAttribute("aria-current");
+    }
+    if (attention) {
+      const onAttention = routeName === ROUTES.ATTENTION;
+      attention.classList.toggle("is-active", onAttention);
+      if (onAttention) attention.setAttribute("aria-current", "page");
+      else attention.removeAttribute("aria-current");
     }
     if (gear) {
       const onSettings = routeName === ROUTES.SETTINGS;

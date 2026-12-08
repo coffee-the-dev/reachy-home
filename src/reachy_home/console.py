@@ -894,6 +894,7 @@ class LocalStream:
                         rpc,
                         self._tool_deps.attention,
                         lambda values: self._save_settings(AppSettings(attention=values)),
+                        app=settings_app,
                     )
                 except Exception:
                     logger.exception(

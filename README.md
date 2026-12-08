@@ -265,6 +265,8 @@ Where the robot looks is decided by `attention/` and layered under every move: d
 
 People are found by a YOLO26 detect service: the app sends camera frames over a WebSocket (`detect_url`, default `wss://gateway.example.com/v1/detect/stream`) and gets person boxes, pose keypoints and tracker IDs back. While it is unreachable the app retries with backoff; sound turning and the idle scan keep working.
 
+**Diagnostics** (the target icon in the header, `#/attention`) shows it live, four times a second: the mode, how long it has held it and what ends it (search or sound hold remaining, time until the idle scan); where it aims and where the head and body are now; a top-down view of the body, the gaze, the people and the mic array's direction; the last frame sent to the detect service with every person's box, tracker ID, confidence and aim point (filled when it comes from face keypoints), and which were ignored as too weak; detector rate, latency and last error; the mic array's raw reading, the mic level against the noise threshold, and why the last sound did or did not turn the robot; and a log of sound turns and changes of mode or person. The data is `attention.debug` over `/rpc`, and the frame is `GET /api/attention/frame.jpg`.
+
 All settings live in **Settings → Attention** (`attention.get` / `attention.set` over `/rpc`) and are saved in `settings.json`, applying immediately:
 
 | Setting | Default | |

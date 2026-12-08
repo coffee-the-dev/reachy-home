@@ -380,6 +380,10 @@ class MovementManager:
         with self._shared_state_lock:
             return self._shared_is_speaking
 
+    def gaze_state(self) -> tuple[float, float, float]:
+        """Return where the robot looks now: (gaze yaw, gaze pitch, body yaw) in radians, as last commanded."""
+        return self._gaze_follower.current()
+
     def _poll_signals(self, current_time: float) -> None:
         """Apply queued commands."""
         while True:

@@ -44,6 +44,7 @@ export const ROUTES = Object.freeze({
   SETTINGS: "#/settings",
   TOOLS: "#/tools",
   ACCESSORY: "#/accessory",
+  ATTENTION: "#/attention",
 });
 
 // localStorage key; "1" shows response latencies in the conversation panel.

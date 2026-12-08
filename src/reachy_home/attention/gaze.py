@@ -70,6 +70,10 @@ class GazeFollower:
         pitch = self._pitch.step(float(np.clip(target.pitch, -MAX_PITCH_RAD, MAX_PITCH_RAD)), dt)
         return self._yaw.position, pitch, body
 
+    def current(self) -> tuple[float, float, float]:
+        """Return the last (gaze yaw, gaze pitch, body yaw) stepped to, in radians."""
+        return self._yaw.position, self._pitch.position, self._body.position
+
     def apply(
         self, target: Gaze | None, dt: float, head: NDArray[np.floating[Any]], body_yaw: float
     ) -> tuple[NDArray[np.floating[Any]], float]:

@@ -161,6 +161,8 @@ export const setGesturesLevel = (level) => rpcCall("gestures.set_level", { level
 export const getAttention = () => rpcCall("attention.get");
 /** Any subset of the attention settings; answers with all of them plus the current mode and detector state. */
 export const saveAttention = (settings) => rpcCall("attention.set", settings);
+/** Live attention state for the diagnostics page: mode, gaze, people, sound and recent events. */
+export const getAttentionDebug = () => rpcCall("attention.debug");
 
 export const listToolSpaces = () => rpcCall("tool_spaces.list");
 /** options, for a custom MCP server only: alias, token, allow_insecure_http. */

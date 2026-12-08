@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from reachy_mini.utils import create_head_pose
-from reachy_home.attention.perception import LOOK_BELOW_RAD, people_in, sound_yaw
+from reachy_home.attention.perception import LOOK_BELOW_RAD, sound_yaw, sightings_in
 
 
 K = np.array([[500.0, 0.0, 320.0], [0.0, 500.0, 240.0], [0.0, 0.0, 1.0]])
@@ -28,11 +28,12 @@ def test_a_person_left_of_center_is_to_the_left_and_seen_from_the_turned_head() 
     """Directions are in the world frame: a person left in the image of a head turned 30° is further left."""
     head = create_head_pose(yaw=30.0, degrees=True)
 
-    (seen,) = people_in(answer(detection((100, 100, 200, 400), track_id=7)), K, D, head, 0.5)
+    (seen,) = sightings_in(answer(detection((100, 100, 200, 400), track_id=7)), K, D, head)
 
-    assert seen.yaw > math.radians(30.0)
-    assert seen.track_id == 7
-    assert seen.frame_x > 0.5  # near the left edge
+    assert seen.person.yaw > math.radians(30.0)
+    assert seen.person.track_id == 7
+    assert seen.person.frame_x > 0.5  # near the left edge
+    assert not seen.from_face
 
 
 def test_the_face_keypoints_set_where_to_look() -> None:
@@ -41,18 +42,22 @@ def test_the_face_keypoints_set_where_to_look() -> None:
     hidden = [0.0, 0.0, 0.1]
     pose = [nose, eye_left, eye_right, hidden, hidden] + [[0.0, 0.0, 0.0]] * 12
 
-    (seen,) = people_in(answer(detection((0, 0, 640, 480), pose)), K, D, np.eye(4), 0.5)
+    (seen,) = sightings_in(answer(detection((0, 0, 640, 480), pose)), K, D, np.eye(4))
 
-    assert seen.yaw == pytest.approx(0.0, abs=1e-6)
-    assert seen.pitch == pytest.approx(LOOK_BELOW_RAD, abs=1e-3)
+    assert seen.from_face
+    assert seen.aim == pytest.approx((320.0, 240.0))
+    assert seen.person.yaw == pytest.approx(0.0, abs=1e-6)
+    assert seen.person.pitch == pytest.approx(LOOK_BELOW_RAD, abs=1e-3)
 
 
-def test_other_labels_and_weak_detections_are_ignored() -> None:
-    """Only confident people count."""
+def test_other_labels_are_ignored_and_weak_people_keep_their_confidence() -> None:
+    """Only people are reported; weak ones stay, with their confidence, for the stream to filter and the page to show."""
     weak = detection((0, 0, 10, 10), confidence=0.2)
     dog = {**detection((0, 0, 10, 10)), "label": "dog"}
 
-    assert people_in(answer(weak, dog), K, D, np.eye(4), 0.5) == []
+    (seen,) = sightings_in(answer(weak, dog), K, D, np.eye(4))
+
+    assert seen.confidence == pytest.approx(0.2)
 
 
 def test_sound_directions_follow_the_head() -> None:
