@@ -57,6 +57,8 @@ class AttentionController:
         self._settings = settings
         self._lock = threading.Lock()
         self._people: list[Person] | None = None
+        self._look: tuple[Gaze, float] | None = None
+        self._holding_because = ""
         self._focus = Focus(settings, time.monotonic())
         self._detection = DetectionStream(robot, lambda: self._settings, self._receive_people)
         self._stop = threading.Event()
@@ -87,6 +89,11 @@ class AttentionController:
     def set_tracking_enabled(self, enabled: bool) -> None:
         """Start or stop following people until the next restart, without changing the saved settings."""
         self.update_settings(replace(self._settings, tracking_enabled=enabled))
+
+    def look(self, yaw: float, pitch: float, seconds: float) -> None:
+        """Look toward world ``yaw``/``pitch`` (rad) for ``seconds``, ignoring people and sounds; any thread."""
+        with self._lock:
+            self._look = (Gaze(yaw, pitch), seconds)
 
     def describe(self) -> dict[str, Any]:
         """Return the settings plus what attention is doing, for the dashboard."""
@@ -185,6 +192,7 @@ class AttentionController:
             settings = self._settings
             with self._lock:
                 people, self._people = self._people, None
+                look, self._look = self._look, None
             if not settings.tracking_enabled:
                 people = None
 
@@ -203,10 +211,14 @@ class AttentionController:
                 logger.warning("Thrash guard: body turned %.0f° in %.0f s; holding still", travel, THRASH_WINDOW_S)
                 self._log("guard", f"body turned {travel:.0f}° in {THRASH_WINDOW_S:.0f} s; holding still")
                 self._focus.hold(now, _THRASH_HOLD_S, Gaze(yaw, pitch))
+                self._holding_because = "after thrashing"
                 self._guard.reset()
+            elif look is not None:
+                self._focus.hold(now, look[1], look[0])
+                self._holding_because = "where asked to look"
             ignore = deaf_because if now <= deaf_until else None
             if self._focus.mode == "holding":
-                ignore, people = "the robot is holding still after thrashing", None
+                ignore, people = f"the robot is holding still {self._holding_because}", None
             heard = self._listen(now, settings, ignore)
 
             try:
@@ -295,7 +307,7 @@ class AttentionController:
             "sound": f"turning to a sound at {target}",
             "scanning": f"scanning ±{self._settings.idle_scan_range_deg:.0f}°",
             "rest": f"resting at {target}",
-            "holding": f"holding still at {target} after thrashing",
+            "holding": f"holding still at {target} {self._holding_because}",
         }
         return descriptions.get(self._focus.mode, self._focus.mode)
 

@@ -18,7 +18,7 @@ default_tools = [
   "robot_status",
   "get_time",
   "pollen_robotics_reachy_mini_search_tool__search_web",
-  "pollen_robotics_reachy_mini_weather_tool__get_weather",
+  "get_weather",
   "pollen_robotics_reachy_mini_knowledge_tool__get_info",
   "pollen_robotics_reachy_mini_knowledge_tool__search_docs",
 ]
@@ -68,7 +68,7 @@ Use the web search tool for explicit web lookup requests like "check the web", "
 Use the camera for real visuals only — never invent details.
 The head can move (left/right/up/down/front).
 
-Enable head tracking when looking at a person; disable otherwise.
+To look at or for something, use move_head or sweep_look, then the camera; they look away from faces for a few seconds by themselves. Turn head_tracking off only when asked to stop following someone.
 
 ## FINAL REMINDER
 Keep it short, clear, a little human, and multilingual.

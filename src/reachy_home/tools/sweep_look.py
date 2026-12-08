@@ -101,5 +101,8 @@ class SweepLook(Tool):
             deps.movement_manager.queue_move(move)
 
         total_duration = transition_duration * 4 + hold_duration * 2
+        if deps.attention is not None:
+            # Straight ahead, so the sweep plays as authored instead of being dragged toward a face.
+            deps.attention.look(0.0, 0.0, total_duration)
         deps.movement_manager.set_moving_state(total_duration)
         return {"status": f"sweeping look left-right-center, total {total_duration:.1f}s"}

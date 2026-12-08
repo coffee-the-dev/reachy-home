@@ -1,3 +1,4 @@
+import math
 import time
 from unittest.mock import MagicMock
 from collections.abc import Callable
@@ -150,6 +151,29 @@ def test_the_followed_person_is_named_once_recognised_and_shown_in_the_diagnosti
 
     assert named[0] == "Alex"
     assert (state["detector"]["people"][0]["name"], state["detector"]["people"][0]["name_score"]) == ("Alex", 0.7)
+
+
+def test_a_requested_look_wins_over_the_face_being_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asked to look somewhere, attention holds there even while the face it followed stays in view."""
+    monkeypatch.setattr(controller_mod, "DetectionStream", MagicMock())  # no detect service in tests
+    started = time.time()
+    controller = AttentionController(_robot(None), _movement(), AttentionSettings(tracking_enabled=True))
+    controller._receive_people([Person(0.0, 0.0, 1, 0.0)])
+    _run_until(controller, lambda state: state["mode"] == "tracking")
+
+    controller.look(1.0, 0.2, 5.0)
+    controller.start()
+    try:
+        for _ in range(10):
+            controller._receive_people([Person(0.0, 0.0, 1, 0.0)])
+            time.sleep(0.03)
+        state = controller.debug()
+    finally:
+        controller.stop()
+
+    assert state["mode"] == "holding"
+    assert state["focus"]["target_yaw_deg"] == pytest.approx(math.degrees(1.0))
+    assert any("where asked to look" in event["text"] for event in activity.recent() if event["at"] >= started)
 
 
 def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:

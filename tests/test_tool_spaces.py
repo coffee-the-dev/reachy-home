@@ -41,7 +41,6 @@ SEARCH_CLIENT_TOOL_ID = f"{SEARCH_ALIAS}__{SEARCH_REMOTE_NAME}"
 TIME_SPACE_SLUG = "pollen-robotics/reachy-mini-time-tool"
 CURRENT_BUNDLED_SPACE_SLUGS = [
     "pollen-robotics/reachy-mini-search-tool",
-    "pollen-robotics/reachy-mini-weather-tool",
     "pollen-robotics/reachy-mini-knowledge-tool",
 ]
 
@@ -578,7 +577,6 @@ def test_read_installed_tool_spaces_seeds_bundled_pollen_spaces(
     spaces = read_installed_tool_spaces(None).spaces
     assert [space.slug for space in spaces] == [
         "pollen-robotics/reachy-mini-search-tool",
-        "pollen-robotics/reachy-mini-weather-tool",
         "pollen-robotics/reachy-mini-knowledge-tool",
     ]
     search_tool = spaces[0].tools[0]
@@ -611,7 +609,6 @@ def test_read_installed_tool_spaces_adds_new_bundled_space_to_v2_manifest(tmp_pa
     assert [space.slug for space in manifest.spaces] == ["pollen-robotics/reachy-mini-knowledge-tool"]
     assert manifest.bundled_space_slugs == [
         "pollen-robotics/reachy-mini-search-tool",
-        "pollen-robotics/reachy-mini-weather-tool",
         "pollen-robotics/reachy-mini-knowledge-tool",
     ]
     assert manifest.new_bundled_space_slugs == ["pollen-robotics/reachy-mini-knowledge-tool"]

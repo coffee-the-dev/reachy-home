@@ -1,8 +1,9 @@
+import math
 from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_home.tools.move_head import MoveHead
+from reachy_home.tools.move_head import LOOK_HOLD_S, MoveHead
 from reachy_home.tools.core_tools import ToolDependencies
 from reachy_home.dance_emotion_moves import GotoQueueMove
 
@@ -51,3 +52,21 @@ async def test_move_head_reports_robot_failure() -> None:
     result = await MoveHead()(deps, direction="up")
     assert "error" in result
     assert "RuntimeError" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_with_attention_a_look_turns_from_where_it_looks_and_holds() -> None:
+    """Attention owns the gaze: the look is aimed through it, 40° left of the current gaze, level, and held."""
+    deps = _deps()
+    deps.attention = MagicMock()
+    deps.movement_manager.gaze_state.return_value = (0.5, 0.2, 0.3)
+
+    result = await MoveHead()(deps, direction="left")
+
+    assert result == {"status": f"looking left for {LOOK_HOLD_S:.0f} s"}
+    yaw, pitch, seconds = deps.attention.look.call_args.args
+    assert (yaw, pitch, seconds) == (pytest.approx(0.5 + math.radians(40)), 0.0, LOOK_HOLD_S)
+    deps.movement_manager.queue_move.assert_not_called()
+
+    await MoveHead()(deps, direction="front")
+    assert deps.attention.look.call_args.args == (0.0, 0.0, LOOK_HOLD_S)

@@ -220,17 +220,17 @@ Every bundled profile enables `head_tracking` by default; users can still disabl
 | `camera` | Capture the latest camera frame and analyze it with the selected realtime backend. | Core install only. Requires the camera (disable with `--no-camera`). |
 | `idle_do_nothing` | Explicitly remain idle during an idle turn. Not intended for normal conversation turns. | Core install only. |
 | `play_idle_move` | Play one of reachy_alive's idle moves with its sounds; the idle policy calls it after 25–60 s of quiet. | Core install only. Downloads the [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and emotions datasets on first use. |
-| `move_head` | Queue a head pose change (left/right/up/down/front). | Core install only. |
+| `move_head` | Look left/right/up/down/front. With attention running it aims the gaze and holds it there for 10 s, ignoring faces and sounds, so a following camera call sees what was asked; without it, a head pose change is queued. | Core install only. |
 | `head_tracking` | Start or stop following the user (Settings → Attention keeps the saved choice; this lasts until restart). | Core install only. Needs the camera and the detect service (see [Attention](#attention)). |
 | `go_to_sleep` | Run Reachy's sleep movement and stop the current app after an explicit user request. | Core install only. |
-| `sweep_look` | Sweep Reachy's head left, right, and back to center. | Shared tool, enabled by default in the default profile. |
+| `sweep_look` | Sweep Reachy's head left, right, and back to center; attention holds straight ahead for the sweep instead of pulling it toward a face. | Shared tool, enabled by default in the default profile. |
 | `remember` | Save one short, stable fact about the user for future sessions; tagged with the person speaking when their voice is recognised, or the optional `person`. | Core install only. Stored in the app instance data directory. |
 | `forget` | Remove a saved memory fact by matching a short query. | Core install only. |
 | `volume_control` | Read or change Reachy's speaker or microphone volume. | Core install only. Uses the daemon REST API. |
 | `robot_status` | Read one status topic: `name`, `software` (version, update available), `wifi` (IP address, network), `account` (Hugging Face sign-in), `imu` (which way the head is tilted, motion, temperature), `apps` (installed apps). | Core install only. Uses the daemon REST API. The update check and the Wi-Fi network details are wireless-version only; the IP address is reported on any robot. |
 | `get_time` | Report the current date and time for a timezone or the user's local time, or the difference between two timezones. | Core install only. Explicit timezone queries work offline. An empty timezone honors an explicit process timezone (`TZ`); otherwise, it estimates the local timezone once per session through [ipwho.is](https://ipwho.is). Lookup failure returns host time with a warning and retries after one minute. |
 | `pollen_robotics_reachy_mini_search_tool__search_web` | Search the web and return a short list of results. | Preinstalled MCP Space: `pollen-robotics/reachy-mini-search-tool`. |
-| `pollen_robotics_reachy_mini_weather_tool__get_weather` | Report today's weather for a place: current conditions, high and low temperature, and rain chance. | Preinstalled MCP Space: `pollen-robotics/reachy-mini-weather-tool`. |
+| `get_weather` | Report the current weather and a three-day forecast, in Fahrenheit and mph, as a summary that spells out "degrees" for the voice. An empty location means here: home is found once per session from the public IP through [ipwho.is](https://ipwho.is), so the robot never asks where it is. | Core install only. Uses [Open-Meteo](https://open-meteo.com) (no key) for place lookup and forecasts. |
 | `pollen_robotics_reachy_mini_knowledge_tool__get_info` | Read the official overview, capabilities, versions, and prices for a Pollen Robotics product or the company. | Preinstalled MCP Space: `pollen-robotics/reachy-mini-knowledge-tool`. |
 | `pollen_robotics_reachy_mini_knowledge_tool__search_docs` | Search the official Reachy Mini FAQ and troubleshooting documentation. | Preinstalled MCP Space: `pollen-robotics/reachy-mini-knowledge-tool`. |
 
@@ -253,7 +253,7 @@ Restart the app after adding the module. Use Tools → Tool access to enable it 
 
 To publish a remote tool, create a Gradio Space, expose its API as MCP with `mcp_server=True`, and give each function clear type hints and docstrings. Verify that `https://<space-subdomain>.hf.space/gradio_api/mcp/schema` lists the expected tools before installing the Space.
 
-Use the maintained [weather](https://huggingface.co/spaces/pollen-robotics/reachy-mini-weather-tool) and [search](https://huggingface.co/spaces/pollen-robotics/reachy-mini-search-tool) Spaces as examples. See Gradio's [MCP server guide](https://www.gradio.app/guides/building-mcp-server-with-gradio) for additional publishing guidance and [Installing Hugging Face Space tools](#installing-hugging-face-space-tools) for this app's installation steps.
+Use the maintained [search](https://huggingface.co/spaces/pollen-robotics/reachy-mini-search-tool) Space as an example. See Gradio's [MCP server guide](https://www.gradio.app/guides/building-mcp-server-with-gradio) for additional publishing guidance and [Installing Hugging Face Space tools](#installing-hugging-face-space-tools) for this app's installation steps.
 
 ## Attention
 
@@ -462,7 +462,7 @@ reachy-home tool-spaces remove hass
 - A custom server never receives the Hugging Face token.
 - For Home Assistant, use `/api/mcp/assist`, which serves only the entities exposed to Assist. By default `/api/mcp` also serves the Home Assistant tool set, which can perform any action and needs an administrator token. Create the token for a non-administrator user, and expose to Assist only entities anyone near the robot may control.
 
-Bundled Pollen Spaces use static specs and are enabled by the default profile. Newly bundled Spaces are added to existing installations without restoring older tools the user removed. The former time Space is dropped from existing installations, and profiles that enabled it use the built-in `get_time` tool instead. Reinstalling that Space is rejected; enable `get_time` under Tool access. Custom Spaces are validated through the Hugging Face Hub; HF tokens are sent only to private Spaces. Tool metadata is cached in:
+Bundled Pollen Spaces use static specs and are enabled by the default profile. Newly bundled Spaces are added to existing installations without restoring older tools the user removed. The former time and weather Spaces are dropped from existing installations, and profiles that enabled them use the built-in `get_time` and `get_weather` tools instead. Reinstalling either Space is rejected; enable the built-in tool under Tool access. Custom Spaces are validated through the Hugging Face Hub; HF tokens are sent only to private Spaces. Tool metadata is cached in:
 
 - `installed_tool_spaces.json` in the managed app instance directory
 - `external_content/installed_tool_spaces.json` in terminal mode
@@ -477,7 +477,7 @@ Recommended tags for discoverability on Hugging Face:
 Tags are advisory; installation still requires successful MCP validation.
 
 > [!NOTE]
-> Preinstalled Pollen Spaces can be removed like any other (`tool-spaces remove pollen-robotics/reachy-mini-weather-tool`). To restore access, reinstall the Space and restore or update the relevant profile under "Tool access".
+> Preinstalled Pollen Spaces can be removed like any other (`tool-spaces remove pollen-robotics/reachy-mini-search-tool`). To restore access, reinstall the Space and restore or update the relevant profile under "Tool access".
 
 </details>
 

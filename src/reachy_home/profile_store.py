@@ -26,7 +26,10 @@ LEGACY_GREETING_FILENAME = "greeting.txt"
 _FRONT_MATTER_DELIMITER = "+++"
 _PROFILE_METADATA_FIELDS = {"schema_version", "default_tools", "voice", "greeting", "hidden"}
 # Tool IDs that saved profiles and overrides may still list, mapped to the tool that replaced them.
-_REPLACED_TOOL_NAMES = {"pollen_robotics_reachy_mini_time_tool__get_time": "get_time"}
+_REPLACED_TOOL_NAMES = {
+    "pollen_robotics_reachy_mini_time_tool__get_time": "get_time",
+    "pollen_robotics_reachy_mini_weather_tool__get_weather": "get_weather",
+}
 _STORE_LOCK = threading.Lock()
 
 

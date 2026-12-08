@@ -75,27 +75,6 @@ PREINSTALLED_TOOL_SPACE_SPECS = {
             },
         ),
     ),
-    "pollen-robotics/reachy-mini-weather-tool": (
-        RemoteToolSpec(
-            server_alias="pollen_robotics_reachy_mini_weather_tool",
-            remote_name="reachy_mini_weather_tool_get_weather",
-            namespaced_name=build_namespaced_tool_name(
-                "pollen_robotics_reachy_mini_weather_tool", "reachy_mini_weather_tool_get_weather"
-            ),
-            description=(
-                "Get today's weather for a place: current conditions, high and low temperature, and rain chance. "
-                "Call this directly whenever the user asks about the weather, forecast, or temperature for "
-                "somewhere. Do not just say you'll check."
-            ),
-            parameters_schema={
-                "type": "object",
-                "properties": {
-                    "location": {"type": "string", "description": "Place name for the weather lookup."},
-                },
-                "required": ["location"],
-            },
-        ),
-    ),
     "pollen-robotics/reachy-mini-knowledge-tool": (
         RemoteToolSpec(
             server_alias="pollen_robotics_reachy_mini_knowledge_tool",
@@ -147,7 +126,10 @@ _V2_BUNDLED_SPACE_SLUGS = (
     "pollen-robotics/reachy-mini-weather-tool",
 )
 # Formerly bundled Spaces now replaced by core tools; earlier installs still list their seeded copy.
-_RETIRED_BUNDLED_SPACE_SLUGS = ("pollen-robotics/reachy-mini-time-tool",)
+_RETIRED_BUNDLED_SPACES = {
+    "pollen-robotics/reachy-mini-time-tool": "get_time",
+    "pollen-robotics/reachy-mini-weather-tool": "get_weather",
+}
 _SLUG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -435,7 +417,7 @@ def read_installed_tool_spaces(instance_path: str | Path | None) -> InstalledToo
             )
         )
     known_bundled_slugs = set(bundled_space_slugs)
-    spaces = [space for space in spaces if space.slug not in _RETIRED_BUNDLED_SPACE_SLUGS]
+    spaces = [space for space in spaces if space.slug not in _RETIRED_BUNDLED_SPACES]
     new_bundled_space_slugs: list[str] = []
     for bundled_space in _preinstalled_installed_spaces():
         if bundled_space.slug not in known_bundled_slugs:
@@ -448,7 +430,7 @@ def read_installed_tool_spaces(instance_path: str | Path | None) -> InstalledToo
         bundled_space_slugs=[
             slug
             for slug in dict.fromkeys([*bundled_space_slugs, *PREINSTALLED_TOOL_SPACE_SPECS])
-            if slug not in _RETIRED_BUNDLED_SPACE_SLUGS
+            if slug not in _RETIRED_BUNDLED_SPACES
         ],
         new_bundled_space_slugs=new_bundled_space_slugs,
     )
@@ -764,10 +746,9 @@ async def resolve_custom_server(
 async def resolve_tool_space(slug: str) -> InstalledToolSpace:
     """Validate and discover tools from one HF Space, authenticating private Spaces with the HF token."""
     validated_slug = validate_space_slug(slug)
-    if validated_slug in _RETIRED_BUNDLED_SPACE_SLUGS:
-        raise ValueError(
-            "The time Space has been replaced by the built-in get_time tool. Enable it under Tool access."
-        )
+    if validated_slug in _RETIRED_BUNDLED_SPACES:
+        tool = _RETIRED_BUNDLED_SPACES[validated_slug]
+        raise ValueError(f"This Space has been replaced by the built-in {tool} tool. Enable it under Tool access.")
     alias = normalize_space_alias(validated_slug)
     token = config.HF_TOKEN or get_token()
     try:
