@@ -240,6 +240,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         self._discarded_response_ids: deque[str] = deque(maxlen=32)
         # Whether the last microphone frame found quiet mode on, to notice it ending.
         self._was_quiet = False
+        # The gateway cut a long turn short to answer it: the talker carrying on must not stop or duck that answer.
+        self._talked_over = False
         self._playback_interrupted = False
         # Set once the robot is going to sleep: nothing may cut its last words short.
         self._finishing_speech = False
@@ -1328,7 +1330,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         self._turn_user_done_at = None
                         self._turn_response_created_at = None
                         self._turn_first_audio_at = None
-                        await self._interrupt_playback()
+                        self._talked_over = getattr(event, "interrupt_response", True) is False
+                        if not self._talked_over:
+                            await self._interrupt_playback()
                         self._set_listening(server=True)
                         logger.debug("User speech started")
 
@@ -1678,7 +1682,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             self._set_listening(local=local_speech)
             if self.paced_playback and self._local_vad is not None and not self._playback_interrupted:
                 # Only duck: stopping waits for server VAD, so loud background speech cannot drop the turn.
-                self.playback_gain = 0.25 if detect_barge_in and self._local_vad.barge_in_candidate else 1.0
+                ducked = detect_barge_in and self._local_vad.barge_in_candidate and not self._talked_over
+                self.playback_gain = 0.25 if ducked else 1.0
             self._report_vad()
             if local_speech:
                 # Muting or losing the microphone must not leave a stale local vote.

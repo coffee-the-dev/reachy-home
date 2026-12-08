@@ -455,6 +455,28 @@ def _messages(items: list[Any]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.asyncio
+async def test_speech_over_a_cut_in_reply_does_not_stop_it(monkeypatch: Any) -> None:
+    """The gateway answering a long turn it cut short marks the speech that goes on; only ordinary speech stops playback."""
+    handler = _session_handler(
+        monkeypatch,
+        (
+            _FakeEvent("input_audio_buffer.speech_started", interrupt_response=False),
+            _FakeEvent("input_audio_buffer.speech_started"),
+        ),
+    )
+    interrupts: list[bool] = []
+
+    async def interrupt(**_kwargs: Any) -> None:
+        interrupts.append(handler._talked_over)
+
+    monkeypatch.setattr(handler, "_interrupt_playback", interrupt)
+
+    await handler._run_realtime_session()
+
+    assert interrupts == [False]
+
+
+@pytest.mark.asyncio
 async def test_partial_transcription_appends_incremental_deltas(monkeypatch: Any) -> None:
     """Partial transcription deltas for one item should accumulate in arrival order."""
     monkeypatch.setattr(hf_mod, "get_session_instructions", lambda _instance_path=None: "test")
