@@ -157,6 +157,23 @@ async def test_an_unsure_or_unprompted_unknown_voice_is_not_announced(harness: H
 
 
 @pytest.mark.asyncio
+async def test_utterances_heard_are_kept_and_one_can_be_enrolled(harness: Harness) -> None:
+    """Each identified utterance is kept with its match, so an unknown voice can be enrolled after the fact."""
+    await harness.utterance()
+    harness.services.speaker = None
+    await harness.utterance()
+
+    heard = harness.people.heard()
+    assert [(h.id, h.name, h.score) for h in heard] == [(1, "Alex", 0.8), (2, None, 0.2)]
+    assert heard[1].wav.startswith(b"RIFF")
+
+    await harness.people.add_heard_voice("Maya", heard[1].wav)
+    request = harness.services.requests[-1]
+    assert request.url.path == "/v1/speakers/Maya/samples"
+    assert heard[1].wav in request.content
+
+
+@pytest.mark.asyncio
 async def test_a_speaker_is_current_for_five_minutes(harness: Harness) -> None:
     """Facts are tagged with whoever spoke last, but not with someone who left long ago."""
     await harness.utterance()

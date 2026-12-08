@@ -5,7 +5,9 @@ import math
 import time
 import asyncio
 import logging
+import itertools
 from typing import Any
+from collections import deque
 from dataclasses import dataclass
 from collections.abc import Callable, Awaitable
 
@@ -36,6 +38,8 @@ GREET_QUIET_S = 30.0
 GREET_COOLDOWN_S = 4 * 3600.0
 # A face not reported for this long has left; seeing it again is a new arrival.
 FACE_GONE_AFTER_S = 3.0
+# Utterances kept, so someone can be enrolled from what they said rather than talking on cue.
+HEARD_KEPT = 40
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,17 @@ class Speaker:
     name: str | None = None
     score: float | None = None
     at: float | None = None
+
+
+@dataclass(frozen=True)
+class Heard:
+    """One utterance heard in the conversation: its id, unix time, best match (None if unknown), score and WAV."""
+
+    id: int
+    at: float
+    name: str | None
+    score: float | None
+    wav: bytes
 
 
 class People:
@@ -78,6 +93,8 @@ class People:
         self._greeted: dict[str, float] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self.speaker = Speaker()
+        self._heard: deque[Heard] = deque(maxlen=HEARD_KEPT)
+        self._heard_ids = itertools.count(1)
         # Called with {"name", "score"} whenever the identified speaker changes; any thread.
         self.on_speaker: Callable[[dict[str, Any]], None] | None = None
 
@@ -186,6 +203,7 @@ class People:
         activity.note("voice", f"{name or 'unknown voice'} ({scored})")
         changed = name != self.speaker.name
         self.speaker = Speaker(name, score, self._clock())
+        self._heard.append(Heard(next(self._heard_ids), self._clock(), name, score, wav))
         if changed and self.on_speaker is not None:
             self.on_speaker({"name": name, "score": score})
         if name is not None:
@@ -256,6 +274,15 @@ class People:
         if not clip:
             raise IdentityError("no microphone audio arrived; is the microphone muted?")
         return await self._client.add_voice_sample(name, encode_wav(self._enrol_rate, np.concatenate(clip)))
+
+    def heard(self) -> list[Heard]:
+        """Return the utterances kept, oldest first; any thread."""
+        return list(self._heard)
+
+    async def add_heard_voice(self, name: str, wav: bytes) -> dict[str, Any]:
+        """Enrol ``wav``, an utterance heard in the conversation, as ``name``'s voice."""
+        self._check_name(name)
+        return await self._client.add_voice_sample(name, wav)
 
     async def add_face_sample(self, name: str) -> dict[str, Any]:
         """Enrol the face in the camera's current frame as ``name``'s."""
