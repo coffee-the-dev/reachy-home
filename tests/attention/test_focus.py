@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+from reachy_home.attention.gaze import Gaze
 from reachy_home.attention.focus import (
     LOST_AFTER_S,
     SOUND_HOLD_S,
@@ -119,4 +120,19 @@ def test_conversation_keeps_the_idle_scan_away() -> None:
     focus.update(6.1, None, None, busy=True)
     assert focus.mode == "rest"
     focus.update(10.0, None, None, busy=False)
+    assert focus.mode == "rest"
+
+
+def test_holding_ignores_people_and_sounds_then_rests_without_scanning_at_once() -> None:
+    """After the thrash guard, the gaze stays put whatever happens, then rests with a fresh quiet timer."""
+    focus = Focus(AttentionSettings(idle_scan_after_s=5.0), now=0.0)
+    focus.hold(0.0, 5.0, Gaze(0.4, 0.0))
+
+    gaze = focus.update(1.0, [person(-1.0)], sound_yaw=1.2, busy=False)
+    assert focus.mode == "holding"
+    assert gaze == Gaze(0.4, 0.0)
+
+    focus.update(5.1, None, None, busy=False)
+    assert focus.mode == "rest"
+    focus.update(9.0, None, None, busy=False)
     assert focus.mode == "rest"

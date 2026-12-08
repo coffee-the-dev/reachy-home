@@ -307,6 +307,7 @@ class MovementManager:
         self._shared_is_listening = self._is_listening
         self._shared_gaze: Gaze | None = None
         self._shared_is_speaking = False
+        self._shared_playing_move = False
         self._status_lock = threading.Lock()
         self._freq_stats = LoopFrequencyStats()
         self._freq_snapshot = LoopFrequencyStats()
@@ -379,6 +380,11 @@ class MovementManager:
         """Return whether the assistant is speaking."""
         with self._shared_state_lock:
             return self._shared_is_speaking
+
+    def is_playing_move(self) -> bool:
+        """Return whether a move other than breathing or settling is playing: an emotion, a dance, an idle move."""
+        with self._shared_state_lock:
+            return self._shared_playing_move
 
     def gaze_state(self) -> tuple[float, float, float]:
         """Return where the robot looks now: (gaze yaw, gaze pitch, body yaw) in radians, as last commanded."""
@@ -470,9 +476,11 @@ class MovementManager:
 
     def _publish_shared_state(self) -> None:
         """Expose idle-related state for external threads."""
+        move = self.state.current_move
         with self._shared_state_lock:
             self._shared_last_activity_time = self.state.last_activity_time
             self._shared_is_listening = self._is_listening
+            self._shared_playing_move = move is not None and not isinstance(move, (BreathingMove, SettleMove))
 
     def _manage_move_queue(self, current_time: float) -> None:
         """Manage the primary move queue (sequential execution)."""

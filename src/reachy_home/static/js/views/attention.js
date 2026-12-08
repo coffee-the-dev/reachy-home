@@ -11,6 +11,7 @@ const MODES = {
   sound: { label: "Turning to a sound", color: "var(--accent)" },
   scanning: { label: "Scanning", color: "#60a5fa" },
   rest: { label: "Resting", color: "var(--text-muted)" },
+  holding: { label: "Holding still (thrash guard)", color: "var(--danger)" },
 };
 
 export async function mountAttentionView({ outlet, signal }) {
@@ -74,7 +75,7 @@ function buildModePanel() {
   const element = panel("Mode", h("div", { class: "attention-mode" }, dot, label, since), list);
   return {
     element,
-    render({ mode, mode_for_s: modeFor, focus, gaze, settings, robot_speaking: speaking }) {
+    render({ mode, mode_for_s: modeFor, focus, gaze, settings, guard, robot_speaking: speaking, robot_moving: moving }) {
       const info = MODES[mode] || { label: mode, color: "var(--text-muted)" };
       label.textContent = info.label;
       since.textContent = `for ${secs(modeFor)}`;
@@ -87,6 +88,10 @@ function buildModePanel() {
         ["Quiet for", secs(focus.quiet_for_s)],
         focus.scan_in_s != null && ["Scan starts in", secs(focus.scan_in_s)],
         ["Robot speaking", speaking ? "yes" : "no"],
+        ["Robot moving", moving ? "yes (sounds ignored)" : "no"],
+        ["Body travel", `${guard.travel_deg.toFixed(0)}° in the last ${guard.window_s.toFixed(0)} s (guard at ${guard.limit_deg.toFixed(0)}°)`,
+          guard.travel_deg > 0.7 * guard.limit_deg ? "warn" : undefined],
+        ["Body limits", `${guard.body_speed_deg_s.toFixed(0)}°/s, ${guard.body_accel_deg_s2.toFixed(0)}°/s²`],
         ["Features", `sound ${onOff(settings.sound_turn_enabled)} · people ${onOff(settings.tracking_enabled)} · scan ${onOff(settings.idle_scan_enabled)}`],
       ]);
     },

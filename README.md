@@ -254,13 +254,16 @@ Use the maintained [weather](https://huggingface.co/spaces/pollen-robotics/reach
 
 ## Attention
 
-Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°).
+Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°) and eases into that limit rather than stopping against it.
+
+Motion is limited so a turn can neither jolt the robot nor tip it: the body turns at most 45°/s and accelerates at most 90°/s², the head 100°/s and 400°/s², the pitch 60°/s and 300°/s², and every turn brakes in time to stop on its target without overshooting (`attention/gaze.py`). As a last resort a thrash guard watches the body: more than 270° of travel within 6 s (a full scan covers about 120°) holds the gaze still for 5 s, ignoring everything seen and heard, and logs a `guard` event.
 
 | Mode | When |
 |------|------|
 | Following | A person is in view. The same person is kept across frames (tracker IDs); the gaze aims a little below their face, from the pose keypoints (nose, eyes, ears) or the top of their box. |
 | Searching | The person was lost for 0.6 s. If they were moving or near the frame edge, the gaze goes 45° further the way they went and waits there for `search_s`. |
-| Turning to a sound | The mic array places speech, or a sound louder than `noise_threshold_dbfs`, more than 30° from the person followed. People near that direction take over within 3 s. The robot's own voice (and 0.6 s after it) is ignored. The array tells left from right but not front from back. |
+| Turning to a sound | The mic array places speech, or a sound louder than `noise_threshold_dbfs`, more than 30° from the person followed. People near that direction take over within 3 s, and the robot turns toward at most one sound every 3 s. Sounds are ignored while the robot speaks, turns or plays a move, and for 0.6 s after: its own voice, motors and move sounds would otherwise turn it, making more noise to turn toward. The array tells left from right but not front from back. |
+| Holding still | The thrash guard tripped: the gaze stays put for 5 s, then rests. |
 | Scanning | Nobody seen or heard and no conversation for `idle_scan_after_s`: the body pans ±`idle_scan_range_deg` at `idle_scan_speed_deg_s` until someone shows up or speaks. With the scan off, the gaze returns straight ahead after 30 s. |
 
 People are found by a YOLO26 detect service: the app sends camera frames over a WebSocket (`detect_url`, default `wss://gateway.example.com/v1/detect/stream`) and gets person boxes, pose keypoints and tracker IDs back. While it is unreachable the app retries with backoff; sound turning and the idle scan keep working.

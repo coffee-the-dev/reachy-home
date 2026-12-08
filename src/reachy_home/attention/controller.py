@@ -12,6 +12,14 @@ import numpy as np
 
 from reachy_mini import ReachyMini
 from reachy_home.streaming import audio_to_float32
+from reachy_home.attention.gaze import (
+    THRASH_WINDOW_S,
+    BODY_SPEED_DEG_S,
+    BODY_ACCEL_DEG_S2,
+    THRASH_TRAVEL_DEG,
+    Gaze,
+    ThrashGuard,
+)
 from reachy_home.attention.focus import Focus, Person
 from reachy_home.attention.settings import AttentionSettings
 from reachy_home.attention.perception import Sighting, DetectionView, DetectionStream, sound_yaw
@@ -22,11 +30,14 @@ logger = logging.getLogger(__name__)
 TICK_S = 0.05
 # A loud sound counts while it is this recent.
 _LOUD_FOR_S = 0.3
-# Sounds right after the robot speaks are its own voice and its echo.
-_SPEECH_TAIL_S = 0.6
-# At most one turn toward the same sound this often.
-_SOUND_REPEAT_S = 1.5
-_SOUND_REPEAT_RAD = math.radians(30.0)
+# Sounds while the robot speaks or moves, and this long after, are its own voice, motors and echo: turning toward
+# them makes more noise to turn toward, and the robot spins.
+_OWN_NOISE_TAIL_S = 0.6
+_MOVING_RAD_S = math.radians(8.0)
+# At most one turn toward a sound this often, wherever it comes from.
+_SOUND_MIN_INTERVAL_S = 3.0
+# After the thrash guard trips, the gaze is held still this long.
+_THRASH_HOLD_S = 5.0
 _EVENTS_KEPT = 80
 
 
@@ -52,6 +63,8 @@ class AttentionController:
         self._sound_status = "not listening yet"
         self._mode_since = time.monotonic()
         self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_KEPT)
+        self._guard = ThrashGuard()
+        self._moving = False
 
     @property
     def settings(self) -> AttentionSettings:
@@ -99,6 +112,14 @@ class AttentionController:
             "focus": self._focus.snapshot(now),
             "gaze": {"yaw_deg": math.degrees(yaw), "pitch_deg": math.degrees(pitch), "body_deg": math.degrees(body)},
             "robot_speaking": self._movement_manager.is_speaking(),
+            "robot_moving": self._moving,
+            "guard": {
+                "travel_deg": self._guard.travel_deg,
+                "limit_deg": THRASH_TRAVEL_DEG,
+                "window_s": THRASH_WINDOW_S,
+                "body_speed_deg_s": BODY_SPEED_DEG_S,
+                "body_accel_deg_s2": BODY_ACCEL_DEG_S2,
+            },
             "detector": {
                 "state": detection.state,
                 "last_error": detection.last_error,
@@ -149,7 +170,8 @@ class AttentionController:
             self._events.append({"at": time.time(), "kind": kind, "text": text})
 
     def _run(self) -> None:
-        speaking_until = -math.inf
+        deaf_until, deaf_because = -math.inf, ""
+        last_at, (last_yaw, _, last_body) = time.monotonic(), self._movement_manager.gaze_state()
         # A sound can hand the gaze from one person to another within a tick: log who is followed, not just the mode.
         focus_on: tuple[str, object] = (self._focus.mode, None)
         while not self._stop.wait(TICK_S):
@@ -160,10 +182,25 @@ class AttentionController:
             if not settings.tracking_enabled:
                 people = None
 
+            yaw, pitch, body = self._movement_manager.gaze_state()
+            elapsed = max(now - last_at, 1e-3)
+            turning = max(abs(yaw - last_yaw), abs(body - last_body)) / elapsed > _MOVING_RAD_S
+            last_at, last_yaw, last_body = now, yaw, body
+            self._moving = turning or self._movement_manager.is_playing_move()
             busy = self._movement_manager.is_speaking()
-            if busy:
-                speaking_until = now + _SPEECH_TAIL_S
-            heard = self._listen(now, settings, robot_speaking=now <= speaking_until)
+            if busy or self._moving:
+                deaf_until = now + _OWN_NOISE_TAIL_S
+                deaf_because = "the robot's own voice" if busy else "the robot's own motion"
+            if self._guard.check(now, body):
+                travel = self._guard.travel_deg
+                logger.warning("Thrash guard: body turned %.0f° in %.0f s; holding still", travel, THRASH_WINDOW_S)
+                self._log("guard", f"body turned {travel:.0f}° in {THRASH_WINDOW_S:.0f} s; holding still")
+                self._focus.hold(now, _THRASH_HOLD_S, Gaze(yaw, pitch))
+                self._guard.reset()
+            ignore = deaf_because if now <= deaf_until else None
+            if self._focus.mode == "holding":
+                ignore, people = "the robot is holding still after thrashing", None
+            heard = self._listen(now, settings, ignore)
 
             try:
                 gaze = self._focus.update(now, people, heard, busy)
@@ -179,7 +216,7 @@ class AttentionController:
                 focus_on = now_on
                 self._log("mode", self._describe_mode())
 
-    def _listen(self, now: float, settings: AttentionSettings, robot_speaking: bool) -> float | None:
+    def _listen(self, now: float, settings: AttentionSettings, ignore_because: str | None) -> float | None:
         """Read the mic array; return the world yaw of a sound to turn toward, noting why when there is none."""
         try:
             reading = self._robot.media.get_DoA()
@@ -201,12 +238,12 @@ class AttentionController:
         if not settings.sound_turn_enabled:
             self._sound_status = f"heard {trigger}; turning toward sounds is off"
             return None
-        if robot_speaking:
-            self._sound_status = f"heard {trigger}; ignored as the robot's own voice"
+        if ignore_because is not None:
+            self._sound_status = f"heard {trigger}; ignored as {ignore_because}"
             return None
         last = self._last_sound
-        if last is not None and now - last[0] < _SOUND_REPEAT_S and abs(yaw - last[1]) < _SOUND_REPEAT_RAD:
-            self._sound_status = f"heard {trigger}; same sound as {now - last[0]:.1f} s ago"
+        if last is not None and now - last[0] < _SOUND_MIN_INTERVAL_S:
+            self._sound_status = f"heard {trigger}; last turn was only {now - last[0]:.1f} s ago"
             return None
         self._last_sound = (now, yaw, trigger)
         self._sound_status = f"turned toward {trigger}"
@@ -243,6 +280,7 @@ class AttentionController:
             "sound": f"turning to a sound at {target}",
             "scanning": f"scanning ±{self._settings.idle_scan_range_deg:.0f}°",
             "rest": f"resting at {target}",
+            "holding": f"holding still at {target} after thrashing",
         }
         return descriptions.get(self._focus.mode, self._focus.mode)
 

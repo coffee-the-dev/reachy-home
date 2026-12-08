@@ -21,9 +21,10 @@ def _robot(doa: tuple[float, bool] | None) -> MagicMock:
     return robot
 
 
-def _movement(speaking: bool) -> MagicMock:
+def _movement(speaking: bool = False, playing_move: bool = False) -> MagicMock:
     movement = MagicMock()
     movement.is_speaking.return_value = speaking
+    movement.is_playing_move.return_value = playing_move
     movement.gaze_state.return_value = (0.0, 0.0, 0.0)
     return movement
 
@@ -66,6 +67,31 @@ def test_the_robots_own_voice_is_heard_but_not_followed() -> None:
     assert "own voice" in state["sound"]["status"]
     assert state["mode"] == "rest"
     assert state["sound"]["last"] is None
+
+
+def test_sounds_while_the_robot_moves_are_ignored_as_its_own_noise() -> None:
+    """A move playing (and its motor noise and sounds) never turns the robot: that is how it would spin itself."""
+    controller = AttentionController(_robot((0.0, True)), _movement(playing_move=True), SETTINGS)
+
+    state = _run_until(controller, lambda state: "own motion" in state["sound"]["status"])
+
+    assert "own motion" in state["sound"]["status"]
+    assert state["robot_moving"] is True
+    assert state["mode"] == "rest"
+
+
+def test_a_thrashing_body_trips_the_guard_and_holds_still() -> None:
+    """Whatever drives it, a body swinging wildly is stopped: attention holds the gaze and logs why."""
+    movement = _movement()
+    swing = iter(range(10**6))
+    movement.gaze_state.side_effect = lambda: (0.0, 0.0, 1.5 if next(swing) % 2 else -1.5)
+    controller = AttentionController(_robot(None), movement, SETTINGS)
+
+    state = _run_until(controller, lambda state: state["mode"] == "holding")
+
+    assert state["mode"] == "holding"
+    assert any(event["kind"] == "guard" for event in state["events"])
+    assert state["focus"]["mode_ends_in_s"] > 0
 
 
 def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:

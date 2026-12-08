@@ -499,7 +499,7 @@ const ATTENTION_GROUPS = [
   },
 ];
 
-const ATTENTION_MODES = { rest: "Resting", tracking: "Following someone", searching: "Searching", sound: "Turning to a sound", scanning: "Scanning" };
+const ATTENTION_MODES = { rest: "Resting", tracking: "Following someone", searching: "Searching", sound: "Turning to a sound", scanning: "Scanning", holding: "Holding still (thrash guard)" };
 
 function buildAttentionSection() {
   const inputs = {};

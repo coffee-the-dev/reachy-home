@@ -59,6 +59,10 @@ class Focus:
     def update(self, now: float, people: list[Person] | None, sound_yaw: float | None, busy: bool) -> Gaze:
         """Advance to ``now``; ``people`` is a new frame's detections (None if no new frame), ``busy`` a conversation."""
         dt, self._updated_at = now - self._updated_at, now
+        if self.mode == "holding":
+            if now < self._until:
+                return self._target
+            self.mode, self._active_at = "rest", now
         if people or sound_yaw is not None or busy:
             self._active_at = now
 
@@ -93,11 +97,16 @@ class Focus:
             self._target = Gaze(0.0, 0.0)
         return self._target
 
+    def hold(self, now: float, seconds: float, at: Gaze) -> None:
+        """Keep the gaze still at ``at`` for ``seconds``, ignoring everything seen and heard."""
+        self.mode, self._target, self._until, self._person = "holding", at, now + seconds, None
+        self._active_at = now
+
     def snapshot(self, now: float) -> dict[str, float | int | None]:
         """Return the target and the timers that drive the next change of mode, for diagnostics."""
         settings = self.settings
         quiet_for = now - self._active_at
-        timed = self.mode in ("searching", "sound")
+        timed = self.mode in ("searching", "sound", "holding")
         waiting_to_scan = settings.idle_scan_enabled and self.mode == "rest"
         return {
             "target_yaw_deg": math.degrees(self._target.yaw),
