@@ -42,6 +42,9 @@ _THRASH_HOLD_S = 5.0
 # On stop, wait this long at most for the gaze to come home (150° at the body's speed limit, braking included).
 _HOME_TIMEOUT_S = 5.0
 _HOME_RAD = math.radians(2.0)
+# The camera hands each frame to one reader only: while the detect stream reads it, other readers take the frame it
+# last sent, if this fresh, instead of racing it for the next one and getting nothing about half the time.
+_FRAME_FRESH_S = 1.0
 
 
 class AttentionController:
@@ -107,6 +110,14 @@ class AttentionController:
     def last_view(self) -> DetectionView | None:
         """Return the last frame sent to the detect service and what it found."""
         return self._detection.view
+
+    def latest_frame(self) -> bytes | None:
+        """Return the camera's latest JPEG: the frame last sent for detection while fresh, else a new capture."""
+        view = self._detection.view
+        if view is not None and time.monotonic() - view.at < _FRAME_FRESH_S:
+            return view.jpeg
+        frame: bytes | None = self._robot.media.get_frame_jpeg()
+        return frame
 
     def debug(self) -> dict[str, Any]:
         """Return everything attention knows right now, for the diagnostics page; angles in degrees."""

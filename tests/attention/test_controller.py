@@ -176,6 +176,20 @@ def test_a_requested_look_wins_over_the_face_being_followed(monkeypatch: pytest.
     assert any("where asked to look" in event["text"] for event in activity.recent() if event["at"] >= started)
 
 
+def test_the_latest_frame_is_the_detect_streams_while_fresh_so_readers_do_not_race_it() -> None:
+    """The camera gives each frame to one reader: a fresh detection frame is reused, a stale one means a new capture."""
+    robot = _robot(None)
+    robot.media.get_frame_jpeg.return_value = b"captured"
+    controller = AttentionController(robot, _movement(), SETTINGS)
+    controller._detection.view = DetectionView(b"detected", 640, 480, [], time.monotonic())
+
+    assert controller.latest_frame() == b"detected"
+    robot.media.get_frame_jpeg.assert_not_called()
+
+    controller._detection.view = DetectionView(b"detected", 640, 480, [], time.monotonic() - 5.0)
+    assert controller.latest_frame() == b"captured"
+
+
 def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:
     """The diagnostics frame is the JPEG last sent to the detect service, or no content before the first."""
     attention = MagicMock()

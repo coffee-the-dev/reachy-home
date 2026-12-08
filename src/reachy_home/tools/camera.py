@@ -1,4 +1,5 @@
 import base64
+import asyncio
 import logging
 from typing import Any, Dict
 
@@ -48,7 +49,8 @@ class Camera(Tool):
             logger.error("Camera is disabled")
             return {"error": "Camera is disabled"}
 
-        jpeg_bytes = deps.reachy_mini.media.get_frame_jpeg()
+        read = deps.attention.latest_frame if deps.attention is not None else deps.reachy_mini.media.get_frame_jpeg
+        jpeg_bytes = await asyncio.to_thread(read)
         if jpeg_bytes is None:
             logger.error("No frame available from camera")
             return {"error": "No frame available"}

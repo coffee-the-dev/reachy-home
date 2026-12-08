@@ -203,6 +203,7 @@ def run(
 
     people = People(robot, IdentityClient(config.IDENTITY_URL), instance_path)
     attention.on_face = people.see
+    people.latest_frame = attention.latest_frame
     # Before the tools load: the accessory-personality tool reads the voice list into its schema on import.
     refresh_available_voices(timeout=3.0)
 

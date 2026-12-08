@@ -97,6 +97,8 @@ class People:
         self._heard_ids = itertools.count(1)
         # Called with {"name", "score"} whenever the identified speaker changes; any thread.
         self.on_speaker: Callable[[dict[str, Any]], None] | None = None
+        # Returns the camera's latest JPEG; main points it at attention's, which owns the camera's frames.
+        self.latest_frame: Callable[[], bytes | None] = robot.media.get_frame_jpeg
 
     def bind(
         self,
@@ -287,7 +289,7 @@ class People:
     async def add_face_sample(self, name: str) -> dict[str, Any]:
         """Enrol the face in the camera's current frame as ``name``'s."""
         self._check_name(name)
-        frame = await asyncio.to_thread(self._robot.media.get_frame_jpeg)
+        frame = await asyncio.to_thread(self.latest_frame)
         if frame is None:
             raise IdentityError("no camera frame available")
         return await self._client.add_face_sample(name, frame)
