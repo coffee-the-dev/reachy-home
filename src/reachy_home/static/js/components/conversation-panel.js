@@ -1,7 +1,7 @@
-/** Talk view sidebar: live transcript plus the backend's per-response timings.
- * Opened from the header's conversation button; starts from the app's history
- * of this run, so a page opened mid-conversation still shows earlier turns.
- * Timings show only when Settings turns them on (saved in this browser). */
+/** Live transcript plus the backend's per-response timings: the Talk view's sidebar, opened from the header's
+ * conversation button, or an always-open panel when there is no button (the live diagnostics page).
+ * It starts from the app's history of this run, so a page opened mid-conversation still shows earlier turns.
+ * Timings show when Settings turns them on (saved in this browser), or always when `latencies` says so. */
 
 import { getConversationHistory, subscribe, untilReady } from "../api.js";
 import { SHOW_LATENCIES_KEY } from "../constants.js";
@@ -25,10 +25,10 @@ const STATUS_LABELS = Object.freeze({
 // Within this distance of the bottom, new rows keep the list scrolled down.
 const STICK_TO_BOTTOM_PX = 24;
 
-/** Build the panel, driven by the header `toggle` button. Returns { root, dispose }. */
-export function createConversationPanel({ toggle, signal }) {
-  // Read once per Talk mount; a Settings change applies on return.
-  const showLatencies = localStorage.getItem(SHOW_LATENCIES_KEY) === "1";
+/** Build the panel, driven by the header `toggle` button when there is one. Returns { root, dispose }. */
+export function createConversationPanel({ toggle = null, signal, latencies = null }) {
+  // Read once per mount; a Settings change applies on return.
+  const showLatencies = latencies ?? localStorage.getItem(SHOW_LATENCIES_KEY) === "1";
   let partialRow = null;
   let lastSeq = 0;
   // Live events that arrive before the history snapshot; null once it is rendered.
@@ -41,14 +41,16 @@ export function createConversationPanel({ toggle, signal }) {
   });
   const root = h(
     "aside",
-    { id: "talk-log", class: "talk-log", "aria-label": "Conversation" },
+    { id: "talk-log", class: ["talk-log", !toggle && "talk-log--inline"], "aria-label": "Conversation" },
     h("h2", { class: "talk-log__title" }, "Conversation"),
     list
   );
   const onToggle = () => setOpen(root.hidden);
-  toggle.addEventListener("click", onToggle);
-  toggle.hidden = false;
-  setOpen(false);
+  if (toggle) {
+    toggle.addEventListener("click", onToggle);
+    toggle.hidden = false;
+    setOpen(false);
+  }
 
   const renderers = {
     "conversation.transcript": onTranscript,
@@ -92,7 +94,7 @@ export function createConversationPanel({ toggle, signal }) {
   function keepScrolledDown(mutate) {
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight <= STICK_TO_BOTTOM_PX;
     mutate();
-    if (root.hidden) toggle.classList.add("has-unread");
+    if (root.hidden && toggle) toggle.classList.add("has-unread");
     else if (atBottom) list.scrollTop = list.scrollHeight;
   }
 
@@ -144,6 +146,7 @@ export function createConversationPanel({ toggle, signal }) {
     root,
     dispose() {
       for (const unsubscribe of unsubscribers) unsubscribe();
+      if (!toggle) return;
       toggle.removeEventListener("click", onToggle);
       toggle.classList.remove("is-active", "has-unread");
       toggle.hidden = true;

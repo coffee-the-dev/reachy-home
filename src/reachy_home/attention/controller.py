@@ -5,7 +5,6 @@ import time
 import logging
 import threading
 from typing import Any
-from collections import deque
 from dataclasses import replace
 from collections.abc import Callable
 
@@ -13,6 +12,7 @@ import numpy as np
 
 from reachy_mini import ReachyMini
 from reachy_home.streaming import audio_to_float32
+from reachy_home.activity_log import activity
 from reachy_home.attention.gaze import (
     THRASH_WINDOW_S,
     BODY_SPEED_DEG_S,
@@ -39,7 +39,6 @@ _MOVING_RAD_S = math.radians(8.0)
 _SOUND_MIN_INTERVAL_S = 3.0
 # After the thrash guard trips, the gaze is held still this long.
 _THRASH_HOLD_S = 5.0
-_EVENTS_KEPT = 80
 # On stop, wait this long at most for the gaze to come home (150° at the body's speed limit, braking included).
 _HOME_TIMEOUT_S = 5.0
 _HOME_RAD = math.radians(2.0)
@@ -69,7 +68,6 @@ class AttentionController:
         self._last_sound: tuple[float, float, str] | None = None  # monotonic time, world yaw, trigger
         self._sound_status = "not listening yet"
         self._mode_since = time.monotonic()
-        self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_KEPT)
         self._guard = ThrashGuard()
         self._moving = False
 
@@ -110,8 +108,6 @@ class AttentionController:
         detection = self._detection
         view = detection.view
         yaw, pitch, body = self._movement_manager.gaze_state()
-        with self._lock:
-            events = list(self._events)
         return {
             "settings": settings.to_dict(),
             "mode": self._focus.mode,
@@ -139,7 +135,6 @@ class AttentionController:
                 "people": [] if view is None else [_describe_sighting(sight, settings) for sight in view.sightings],
             },
             "sound": self._describe_sound(now),
-            "events": events,
         }
 
     def hear(self, frame: Any) -> None:
@@ -178,8 +173,7 @@ class AttentionController:
             self._people = people
 
     def _log(self, kind: str, text: str) -> None:
-        with self._lock:
-            self._events.append({"at": time.time(), "kind": kind, "text": text})
+        activity.note(kind, text)
 
     def _run(self) -> None:
         deaf_until, deaf_because = -math.inf, ""

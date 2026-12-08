@@ -2269,6 +2269,11 @@ button {
 .attention-meter__mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
 
 .attention-events { max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: 0.85rem; }
+.activity-timeline { grid-column: 1 / -1; }
+.activity-timeline .attention-events { max-height: 480px; }
+.activity-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; font-size: 0.85rem; }
+.activity-filter { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.talk-log--inline { width: auto; max-height: 480px; }
 
 .attention-events li {
   display: grid;

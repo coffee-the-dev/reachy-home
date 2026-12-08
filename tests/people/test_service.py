@@ -1,4 +1,5 @@
 import json
+import time
 import asyncio
 from typing import Any
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest_asyncio
 
 import reachy_home.people.service as service_mod
 from reachy_home.memory import add_memory_fact
+from reachy_home.activity_log import activity
 from reachy_home.people.client import IdentityError, IdentityClient
 from reachy_home.people.service import GREET_QUIET_S, REPEAT_AFTER_S, GREET_COOLDOWN_S, People
 
@@ -224,6 +226,20 @@ async def test_someone_heard_talking_is_not_greeted_on_sight(harness: Harness) -
     await harness.utterance()
     await harness.watch("Alex", 5)
 
+    assert harness.greetings == []
+
+
+@pytest.mark.asyncio
+async def test_the_diagnostics_show_who_was_heard_and_why_nobody_was_greeted(harness: Harness) -> None:
+    """Each voice is noted with its score, and a greeting not given says why, so the live page shows the decision."""
+    started = time.time()
+    await harness.utterance()
+    harness.quiet = 5
+    await harness.watch("Bea", 5)
+
+    texts = [event["text"] for event in activity.recent() if event["at"] >= started]
+    assert "Alex (0.80)" in texts
+    assert "not greeting Bea: conversation busy (5 s quiet)" in texts
     assert harness.greetings == []
 
 

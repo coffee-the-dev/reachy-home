@@ -21,6 +21,7 @@ from reachy_home.console import LocalStream
 from reachy_home.streaming import AdditionalOutputs
 from reachy_home.idle_moves import IDLE_MOVE_NAMES
 from reachy_home.rfid_routes import RfidController
+from reachy_home.activity_log import activity
 from reachy_home.profile_voices import read_profile_voice_override
 from reachy_home.settings_store import read_settings
 from reachy_home.startup_settings import (
@@ -1885,3 +1886,21 @@ def test_finish_speaking_blocks_the_caller_until_the_handler_is_done() -> None:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=2)
         loop.close()
+
+
+def test_the_live_page_reads_recent_activity_and_gets_new_events_pushed() -> None:
+    """activity.recent replays what was noted; each new note is broadcast as activity.event."""
+    app = FastAPI()
+    stream = LocalStream(MagicMock(), _rpc_robot(), settings_app=app)
+    stream._init_settings_ui_if_needed()
+    activity.note("idle", "play_idle_move → yawning")
+
+    events = _rpc_call(app, "activity.recent")["result"]["events"]
+
+    assert events[-1]["kind"] == "idle" and events[-1]["text"] == "play_idle_move → yawning"
+    with TestClient(app).websocket_connect("/rpc") as ws:
+        ws.send_json({"jsonrpc": "2.0", "id": "1", "method": "activity.recent"})
+        ws.receive_json()
+        activity.note("greet", "greeting Theo")
+        pushed = ws.receive_json()
+    assert pushed["method"] == "activity.event" and pushed["params"]["text"] == "greeting Theo"

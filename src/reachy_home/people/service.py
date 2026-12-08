@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 
 from reachy_mini import ReachyMini
 from reachy_home.memory import list_memory_facts
+from reachy_home.activity_log import activity
 from reachy_home.people.client import IdentityError, IdentityClient
 from reachy_home.people.utterance import UtteranceRecorder, encode_wav
 
@@ -119,6 +120,7 @@ class People:
             self._arrival_decided = False
         self._last_face_at = now
         if self._due("face", name):
+            activity.note("face", f"{name} in view, told the conversation")
             asyncio.run_coroutine_threadsafe(self._tell(f"{name} is in front of you."), self._loop)
         if not self._arrival_decided and now - arrival[1] >= GREET_SEEN_FOR_S:
             self._arrival_decided = True
@@ -126,13 +128,23 @@ class People:
 
     def _arrived(self, name: str, now: float) -> None:
         """Greet ``name``, now settled in view, unless greeted or heard lately or the conversation is busy."""
-        if self._loop is None or now - self._greeted.get(name, -math.inf) < GREET_COOLDOWN_S:
+        if self._loop is None:
+            return
+        since = now - self._greeted.get(name, -math.inf)
+        if since < GREET_COOLDOWN_S:
+            activity.note("greet", f"not greeting {name}: greeted or heard {since / 60:.0f} min ago")
             return
         # Arriving mid-conversation counts as greeted, so a later lull does not bring a belated hello.
         self._greeted[name] = now
-        if self.recording or self._quiet_for() < GREET_QUIET_S:
+        quiet = self._quiet_for()
+        if self.recording:
+            activity.note("greet", f"not greeting {name}: recording a voice sample")
+            return
+        if quiet < GREET_QUIET_S:
+            activity.note("greet", f"not greeting {name}: conversation busy ({quiet:.0f} s quiet)")
             return
         logger.info("Greeting %s on sight", name)
+        activity.note("greet", f"greeting {name}")
         text = f"[System event: {name} has just come up to you. Greet them by name, in one short, natural sentence.]"
         asyncio.run_coroutine_threadsafe(self._tell(text, respond=True), self._loop)
 
@@ -164,8 +176,11 @@ class People:
             result = await self._client.identify_voice(wav)
         except IdentityError as e:
             logger.warning("Voice identification failed: %s", e)
+            activity.note("voice", f"identification failed: {e}")
             return
         name, score = result.get("speaker"), result.get("score")
+        scored = f"{score:.2f}" if isinstance(score, (int, float)) else "no score"
+        activity.note("voice", f"{name or 'unknown voice'} ({scored})")
         changed = name != self.speaker.name
         self.speaker = Speaker(name, score, self._clock())
         if changed and self.on_speaker is not None:

@@ -1,8 +1,11 @@
-/** Attention diagnostics: what the robot is looking at and why, refreshed live. */
+/** Live diagnostics: what the robot sees, hears and decides, refreshed live. */
 
-import { describeError, getAttentionDebug } from "../api.js";
+import { describeError, getAttentionDebug, getRecentActivity, subscribe, untilReady } from "../api.js";
+import { createConversationPanel } from "../components/conversation-panel.js";
 import { h } from "../ui.js";
 
+// The timeline keeps as many events as the app does; older ones drop off the end.
+const TIMELINE_KEPT = 500;
 const POLL_MS = 250;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MODES = {
@@ -19,16 +22,21 @@ export async function mountAttentionView({ outlet, signal }) {
   const radarPanel = buildRadarPanel();
   const cameraPanel = buildCameraPanel();
   const soundPanel = buildSoundPanel();
-  const eventsPanel = buildEventsPanel();
+  const timelinePanel = buildTimelinePanel(signal);
+  const conversation = createConversationPanel({ signal, latencies: true });
+  signal.addEventListener("abort", () => conversation.dispose(), { once: true });
   const error = h("p", { class: "settings-status is-error", role: "status", hidden: "hidden" });
 
   const root = h("section", { class: "view view--attention" },
     h("header", { class: "view-header" },
-      h("h1", { class: "view-title" }, "Attention"),
-      h("p", { class: "view-subtitle" }, "Live view of what the robot sees, hears and looks at. Settings are under Settings → Attention.")),
+      h("h1", { class: "view-title" }, "Live diagnostics"),
+      h("p", { class: "view-subtitle" },
+        "What the robot sees, hears and decides, as it happens: attention, the conversation, recognised voices and " +
+        "faces, greetings, tool calls and idle moves. Settings are under Settings → Attention.")),
     error,
     h("div", { class: "attention-grid" },
-      modePanel.element, radarPanel.element, soundPanel.element, cameraPanel.element, eventsPanel.element));
+      modePanel.element, radarPanel.element, soundPanel.element, cameraPanel.element, conversation.root,
+      timelinePanel.element));
   outlet.replaceChildren(root);
 
   while (!signal.aborted) {
@@ -42,7 +50,6 @@ export async function mountAttentionView({ outlet, signal }) {
       radarPanel.render(state);
       cameraPanel.render(state);
       soundPanel.render(state);
-      eventsPanel.render(state);
     } catch (err) {
       if (signal.aborted) return;
       error.textContent = `Attention diagnostics unavailable: ${describeError(err)}`;
@@ -271,18 +278,70 @@ function buildSoundPanel() {
   };
 }
 
-function buildEventsPanel() {
-  const list = h("ol", { class: "attention-events" });
-  const element = panel("Events", list);
-  return {
-    element,
-    render({ events }) {
-      list.replaceChildren(...(events.length
-        ? events.slice().reverse().map((event) => h("li", {},
-          h("time", {}, new Date(event.at * 1000).toLocaleTimeString()),
-          h("span", { class: "attention-badge" }, event.kind),
-          h("span", {}, event.text)))
-        : [h("li", { class: "attention-events__empty" }, "No events yet.")]));
-    },
+function eventRow(event) {
+  return h("li", {},
+    h("time", {}, new Date(event.at * 1000).toLocaleTimeString()),
+    h("span", { class: "attention-badge" }, event.kind),
+    h("span", {}, event.text));
+}
+
+function buildTimelinePanel(signal) {
+  const events = [];
+  const hiddenKinds = new Set();
+  const kindBoxes = new Map();
+  const filters = h("div", { class: "activity-filters", role: "group", "aria-label": "Event kinds shown" });
+  const list = h("ol", { class: "attention-events", role: "log" });
+  const element = panel("Timeline", filters, list);
+  element.classList.add("activity-timeline");
+
+  const render = () => {
+    const shown = events.filter((event) => !hiddenKinds.has(event.kind));
+    list.replaceChildren(...(shown.length
+      ? shown.slice().reverse().map(eventRow)
+      : [h("li", { class: "attention-events__empty" }, "No events yet.")]));
   };
+  const addKind = (kind) => {
+    if (kindBoxes.has(kind)) return;
+    const box = h("input", { type: "checkbox", checked: "checked" });
+    box.addEventListener("change", () => {
+      if (box.checked) hiddenKinds.delete(kind);
+      else hiddenKinds.add(kind);
+      render();
+    });
+    kindBoxes.set(kind, box);
+    filters.append(h("label", { class: "activity-filter" }, box, h("span", { class: "attention-badge" }, kind)));
+  };
+  const add = (event) => {
+    addKind(event.kind);
+    events.push(event);
+    if (events.length > TIMELINE_KEPT) events.shift();
+  };
+
+  // Live events that arrive before the backlog; null once the backlog is in.
+  let pending = [];
+  const unsubscribe = subscribe("activity.event", (event) => {
+    if (pending) {
+      pending.push(event);
+      return;
+    }
+    add(event);
+    render();
+  });
+  signal.addEventListener("abort", unsubscribe, { once: true });
+  // Retried: the page can load before the app has mounted /rpc.
+  untilReady(getRecentActivity, signal)
+    .then(({ events: recent }) => {
+      for (const event of recent) add(event);
+      const last = recent.length ? recent[recent.length - 1].at : -Infinity;
+      for (const event of pending) if (event.at > last) add(event);
+    })
+    .catch((err) => {
+      if (!signal.aborted) console.warn("Failed to load the recent activity", err);
+    })
+    .finally(() => {
+      pending = null;
+      render();
+    });
+  render();
+  return { element };
 }

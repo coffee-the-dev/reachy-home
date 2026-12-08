@@ -44,6 +44,7 @@ from reachy_home.prompts import get_session_voice, get_session_language, get_ses
 from reachy_home.streaming import AdditionalOutputs, audio_to_float32
 from reachy_home.idle_moves import MAX_IDLE_MOVE_WEIGHT, DEFAULT_IDLE_MOVE_WEIGHTS, idle_move_weights
 from reachy_home.rfid_routes import RfidController, register_rfid_methods
+from reachy_home.activity_log import activity
 from reachy_home.memory_routes import register_memory_methods
 from reachy_home.people_routes import register_people_methods
 from reachy_home.profile_store import canonical_profile_name
@@ -852,6 +853,8 @@ class LocalStream:
         rpc.register("gestures.set_enabled", _rpc_gestures_set_enabled)
         rpc.register("gestures.set_level", _rpc_gestures_set_level)
         rpc.register("idle.set_weights", _rpc_idle_set_weights)
+        rpc.register("activity.recent", lambda params: {"events": activity.recent()})
+        activity.listen(lambda event: rpc.broadcast_threadsafe("activity.event", event))
         rpc.mount(settings_app)
         self._rpc = rpc
 

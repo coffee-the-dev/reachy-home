@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import reachy_home.attention.controller as controller_mod
+from reachy_home.activity_log import activity
 from reachy_home.attention.focus import Person
 from reachy_home.attention_routes import register_attention_methods
 from reachy_home.attention.settings import AttentionSettings
@@ -50,6 +51,7 @@ SETTINGS = AttentionSettings(tracking_enabled=False)
 
 def test_speech_to_the_left_turns_the_robot_and_shows_up_in_the_diagnostics() -> None:
     """Speech placed by the mic array switches to the sound mode, and the page sees the reading, decision and event."""
+    started = time.time()
     controller = AttentionController(_robot((0.0, True)), _movement(speaking=False), SETTINGS)
 
     state = _run_until(controller, lambda state: state["mode"] == "sound")
@@ -58,7 +60,7 @@ def test_speech_to_the_left_turns_the_robot_and_shows_up_in_the_diagnostics() ->
     assert state["focus"]["target_yaw_deg"] == pytest.approx(90.0)
     assert state["sound"]["doa"]["speech"] is True
     assert state["sound"]["last"]["trigger"] == "speech"
-    assert [event["kind"] for event in state["events"]][:2] == ["sound", "mode"]
+    assert [event["kind"] for event in activity.recent() if event["at"] >= started][:2] == ["sound", "mode"]
 
 
 def test_the_robots_own_voice_is_heard_but_not_followed() -> None:
@@ -100,12 +102,13 @@ def test_a_thrashing_body_trips_the_guard_and_holds_still(monkeypatch: pytest.Mo
     movement = _movement()
     swing = iter(range(10**6))
     movement.gaze_state.side_effect = lambda: (0.0, 0.0, 1.5 if next(swing) % 2 else -1.5)
+    started = time.time()
     controller = AttentionController(_robot(None), movement, SETTINGS)
 
     state = _run_until(controller, lambda state: state["mode"] == "holding")
 
     assert state["mode"] == "holding"
-    assert any(event["kind"] == "guard" for event in state["events"])
+    assert any(event["kind"] == "guard" for event in activity.recent() if event["at"] >= started)
     assert state["focus"]["mode_ends_in_s"] > 0
 
 

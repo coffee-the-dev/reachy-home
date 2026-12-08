@@ -3,6 +3,7 @@
 import os
 import sys
 from pathlib import Path
+from collections.abc import Iterator
 
 import httpx
 import pytest
@@ -47,3 +48,12 @@ def _no_gesture_model_on_disk_or_network(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     # The backend's voice list falls back to the built-in one; tests that need it fake httpx.get themselves.
     monkeypatch.setattr(httpx, "get", refuse_http)
+
+
+@pytest.fixture(autouse=True)
+def _no_activity_listener_left_behind() -> Iterator[None]:
+    """Stop a test's JSON-RPC server hearing later tests' activity: the log is one per process, like in the app."""
+    from reachy_home.activity_log import activity
+
+    yield
+    activity.listen(None)

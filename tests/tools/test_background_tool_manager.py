@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from reachy_home.activity_log import activity
 from reachy_home.tools.tool_constants import ToolState
 from reachy_home.tools.background_tool_manager import (
     ToolProgress,
@@ -225,6 +226,18 @@ class TestRunToolLifecycle:
         # Notification should be queued
         notification = manager._notification_queue.get_nowait()
         assert notification.status == ToolState.COMPLETED
+
+    @pytest.mark.asyncio
+    async def test_an_idle_move_shows_up_in_the_activity_with_the_move_it_played(
+        self, manager: BackgroundToolManager
+    ) -> None:
+        """The live page sees idle tool calls as idle, with their arguments and result."""
+        routine = _make_routine("play_idle_move", result={"status": "played", "move": "yawning"})
+        await manager.start_tool("i1", routine, is_idle_tool_call=True)
+        await asyncio.sleep(0.05)
+
+        noted = [event["text"] for event in activity.recent() if event["kind"] == "idle"][-2:]
+        assert noted == ["play_idle_move {}", 'play_idle_move → {"status": "played", "move": "yawning"}']
 
     @pytest.mark.asyncio
     async def test_tool_failure(self, manager: BackgroundToolManager) -> None:

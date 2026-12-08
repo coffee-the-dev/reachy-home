@@ -163,8 +163,10 @@ export const setIdleMoveWeights = (weights) => rpcCall("idle.set_weights", { wei
 export const getAttention = () => rpcCall("attention.get");
 /** Any subset of the attention settings; answers with all of them plus the current mode and detector state. */
 export const saveAttention = (settings) => rpcCall("attention.set", settings);
-/** Live attention state for the diagnostics page: mode, gaze, people, sound and recent events. */
+/** Live attention state for the diagnostics page: mode, gaze, people, sound and detector. */
 export const getAttentionDebug = () => rpcCall("attention.debug");
+/** What the robot did lately, oldest first: attention, tools and idle moves, voices, faces, greetings. New ones arrive as activity.event. */
+export const getRecentActivity = () => rpcCall("activity.recent");
 
 export const listPeople = () => rpcCall("people.list");
 // The backend records from the robot's mic for `seconds`, then enrols it; allow for the upload and embedding.

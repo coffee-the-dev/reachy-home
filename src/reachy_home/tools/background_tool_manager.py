@@ -6,6 +6,7 @@ completion is announced vocally via a silent notification queue.
 """
 
 from __future__ import annotations
+import json
 import time
 import asyncio
 import logging
@@ -13,6 +14,7 @@ from typing import Any, Dict, Callable, Optional, Coroutine
 
 from pydantic import Field, BaseModel, PrivateAttr
 
+from reachy_home.activity_log import activity
 from reachy_home.tools.core_tools import (
     ToolDependencies,
     dispatch_tool_call,
@@ -22,6 +24,13 @@ from reachy_home.tools.tool_constants import ToolState, SystemTool
 
 
 logger = logging.getLogger(__name__)
+# A tool's result as the diagnostics page shows it: enough to see what happened, not a camera image.
+_ACTIVITY_TEXT_CHARS = 200
+
+
+def _activity_kind(is_idle_tool_call: bool) -> str:
+    return "idle" if is_idle_tool_call else "tool"
+
 
 _SYSTEM_TOOL_NAMES: set[str] = {t.value for t in SystemTool}
 
@@ -161,6 +170,7 @@ class BackgroundToolManager(BaseModel):
         background_tool._task = async_task
 
         logger.info(f"Started background tool: {background_tool.tool_name} (id={id})")
+        activity.note(_activity_kind(is_idle_tool_call), f"{tool_name} {tool_call_routine.args_json_str}")
 
         return background_tool
 
@@ -190,6 +200,10 @@ class BackgroundToolManager(BaseModel):
             background_tool.status = ToolState.COMPLETED
             logger.debug(f"Background tool completed: {background_tool.tool_name} (id={background_tool.id})")
 
+        outcome = background_tool.error if background_tool.error is not None else json.dumps(result, default=str)
+        if len(outcome) > _ACTIVITY_TEXT_CHARS:
+            outcome = outcome[:_ACTIVITY_TEXT_CHARS] + "…"
+        activity.note(_activity_kind(background_tool.is_idle_tool_call), f"{background_tool.tool_name} → {outcome}")
         await self._notification_queue.put(background_tool.get_notification())
         logger.debug(f"Queued notification for tool: {background_tool.tool_name} (id={background_tool.id})")
 
