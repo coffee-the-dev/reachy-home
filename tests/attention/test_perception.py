@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from reachy_mini.utils import create_head_pose
-from reachy_mini_conversation_app.attention.perception import LOOK_BELOW_RAD, people_in, sound_yaw
+from reachy_home.attention.perception import LOOK_BELOW_RAD, people_in, sound_yaw
 
 
 K = np.array([[500.0, 0.0, 320.0], [0.0, 500.0, 240.0], [0.0, 0.0, 1.0]])

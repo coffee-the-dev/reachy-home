@@ -2,14 +2,14 @@ import math
 
 import pytest
 
-from reachy_mini_conversation_app.attention.focus import (
+from reachy_home.attention.focus import (
     LOST_AFTER_S,
     SOUND_HOLD_S,
     SEARCH_TURN_RAD,
     Focus,
     Person,
 )
-from reachy_mini_conversation_app.attention.settings import AttentionSettings
+from reachy_home.attention.settings import AttentionSettings
 
 
 def person(yaw: float, track_id: int | None = 1, frame_x: float = 0.0) -> Person:

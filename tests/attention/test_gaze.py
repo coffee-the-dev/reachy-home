@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from reachy_mini_conversation_app.attention.gaze import (
+from reachy_home.attention.gaze import (
     MAX_BODY_YAW_RAD,
     MAX_HEAD_RELATIVE_YAW_RAD,
     Gaze,

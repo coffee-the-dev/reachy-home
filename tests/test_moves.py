@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from reachy_mini.utils import create_head_pose
-from reachy_mini_conversation_app.moves import (
+from reachy_home.moves import (
     REST_ANTENNAS,
     MOVE_BLEND_SECONDS,
     SETTLE_MAX_SECONDS,
@@ -18,8 +18,8 @@ from reachy_mini_conversation_app.moves import (
     LoopFrequencyStats,
     clone_full_body_pose,
 )
-from reachy_mini_conversation_app.attention.gaze import Gaze
-from reachy_mini_conversation_app.dance_emotion_moves import GotoQueueMove
+from reachy_home.attention.gaze import Gaze
+from reachy_home.dance_emotion_moves import GotoQueueMove
 
 
 class _FakeMove:

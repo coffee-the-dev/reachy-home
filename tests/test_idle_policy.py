@@ -1,10 +1,10 @@
 from __future__ import annotations
 from typing import Any
 
-import reachy_mini_conversation_app.idle_policy as idle_policy_mod
-from reachy_mini_conversation_app.tools.move_head import MoveHead
-from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
-from reachy_mini_conversation_app.tools.play_idle_move import PlayIdleMove
+import reachy_home.idle_policy as idle_policy_mod
+from reachy_home.tools.move_head import MoveHead
+from reachy_home.tools.core_tools import Tool, ToolDependencies
+from reachy_home.tools.play_idle_move import PlayIdleMove
 
 
 class FakeIdleTool(Tool):

@@ -3,7 +3,7 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "reachy_mini_conversation_app"
+name = "reachy_home"
 version = "1.3.0"
 authors = [{ name = "Pollen Robotics", email = "contact@pollen-robotics.com" }]
 description = ""
@@ -52,7 +52,7 @@ dev = [
 ]
 
 [project.scripts]
-reachy-mini-conversation-app = "reachy_mini_conversation_app.main:main"
+reachy-home = "reachy_home.main:main"
 
 [tool.uv]
 required-version = ">=0.13.4"
@@ -70,7 +70,7 @@ exclude-newer = "7 days"
 "winnie-nfc" = false
 
 [project.entry-points."reachy_mini_apps"]
-reachy_mini_conversation_app = "reachy_mini_conversation_app.main:ReachyMiniConversationApp"
+reachy_home = "reachy_home.main:ReachyHome"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -80,7 +80,7 @@ include-package-data = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-reachy_mini_conversation_app = [
+reachy_home = [
   "static/**/*",
   ".env.example",
   "idle_moves/sounds/**/*.wav",
@@ -113,7 +113,7 @@ ignore = [
 length-sort = true
 lines-after-imports = 2
 no-lines-before = ["standard-library", "local-folder"]
-known-local-folder = ["reachy_mini_conversation_app"]
+known-local-folder = ["reachy_home"]
 known-first-party = ["reachy_mini", "reachy_mini_dances_library"]
 split-on-trailing-comma = true
 

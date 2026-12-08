@@ -12,16 +12,16 @@ from unittest.mock import AsyncMock, MagicMock, call
 import numpy as np
 import pytest
 
-import reachy_mini_conversation_app.gestures as gestures_mod
-import reachy_mini_conversation_app.conversation_handler as conv_mod
-import reachy_mini_conversation_app.huggingface_realtime as hf_mod
-from reachy_mini_conversation_app.config import config, get_default_voice, refresh_runtime_config_from_env
-from reachy_mini_conversation_app.streaming import AdditionalOutputs
-from reachy_mini_conversation_app.profile_voices import write_profile_voice_override
-from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
-from reachy_mini_conversation_app.conversation_handler import VADStatus
-from reachy_mini_conversation_app.huggingface_realtime import HuggingFaceRealtimeHandler
-from reachy_mini_conversation_app.tools.background_tool_manager import ToolState, ToolNotification
+import reachy_home.gestures as gestures_mod
+import reachy_home.conversation_handler as conv_mod
+import reachy_home.huggingface_realtime as hf_mod
+from reachy_home.config import config, get_default_voice, refresh_runtime_config_from_env
+from reachy_home.streaming import AdditionalOutputs
+from reachy_home.profile_voices import write_profile_voice_override
+from reachy_home.tools.core_tools import ToolDependencies
+from reachy_home.conversation_handler import VADStatus
+from reachy_home.huggingface_realtime import HuggingFaceRealtimeHandler
+from reachy_home.tools.background_tool_manager import ToolState, ToolNotification
 
 
 @pytest.fixture(autouse=True)
@@ -657,7 +657,7 @@ async def test_build_realtime_client_local_uses_explicit_hf_token_only(
             "0123456789abcdef",
             None,
             {
-                "User-Agent": "reachy-mini-conversation-app",
+                "User-Agent": "reachy-home",
                 "X-Reachy-Mini-Authorization": "Bearer hf-secret",
             },
             "hf-secret",
@@ -669,19 +669,19 @@ async def test_build_realtime_client_local_uses_explicit_hf_token_only(
             None,
             None,
             {
-                "User-Agent": "reachy-mini-conversation-app",
+                "User-Agent": "reachy-home",
                 "X-Reachy-Mini-Authorization": "Bearer hf-cached",
             },
             "hf-cached",
             {},
         ),
-        (None, None, None, None, {"User-Agent": "reachy-mini-conversation-app"}, "DUMMY", {}),
+        (None, None, None, None, {"User-Agent": "reachy-home"}, "DUMMY", {}),
         (
             None,
             None,
             None,
             TimeoutError("status unavailable"),
-            {"User-Agent": "reachy-mini-conversation-app"},
+            {"User-Agent": "reachy-home"},
             "DUMMY",
             {},
         ),

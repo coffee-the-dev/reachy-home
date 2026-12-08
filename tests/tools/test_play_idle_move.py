@@ -3,9 +3,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import reachy_mini_conversation_app.tools.play_idle_move as play_idle_move_mod
-from reachy_mini_conversation_app.idle_moves.base import IdleMove, SoundCue
-from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
+import reachy_home.tools.play_idle_move as play_idle_move_mod
+from reachy_home.idle_moves.base import IdleMove, SoundCue
+from reachy_home.tools.core_tools import ToolDependencies
 
 
 class FakeIdleMove(IdleMove):

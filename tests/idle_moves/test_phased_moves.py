@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from reachy_mini.utils import create_head_pose
-from reachy_mini_conversation_app.idle_moves.base import NEUTRAL_ANTENNAS_RAD, PhasedMove
-from reachy_mini_conversation_app.idle_moves.yawning import Yawning
-from reachy_mini_conversation_app.idle_moves.stretching import Stretching
+from reachy_home.idle_moves.base import NEUTRAL_ANTENNAS_RAD, PhasedMove
+from reachy_home.idle_moves.yawning import Yawning
+from reachy_home.idle_moves.stretching import Stretching
 
 
 @pytest.mark.parametrize("move", [Yawning(), Stretching()], ids=lambda move: move.name)

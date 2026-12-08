@@ -3,8 +3,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from reachy_mini.io.jsonrpc import JsonRpcError
-from reachy_mini_conversation_app.attention_routes import register_attention_methods
-from reachy_mini_conversation_app.attention.settings import AttentionSettings
+from reachy_home.attention_routes import register_attention_methods
+from reachy_home.attention.settings import AttentionSettings
 
 
 @pytest.mark.parametrize(

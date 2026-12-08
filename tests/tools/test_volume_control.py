@@ -2,9 +2,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_mini_conversation_app.tools import volume_control as volume_control_module
-from reachy_mini_conversation_app.daemon_api import DaemonApiError
-from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
+from reachy_home.tools import volume_control as volume_control_module
+from reachy_home.daemon_api import DaemonApiError
+from reachy_home.tools.core_tools import ToolDependencies
 
 
 def _deps() -> ToolDependencies:
