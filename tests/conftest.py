@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 
@@ -40,3 +41,9 @@ def _no_gesture_model_on_disk_or_network(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(gestures, "user_cache_dir", lambda *_args, **_kwargs: str(tmp_path / "app-cache"))
     monkeypatch.setattr(gestures, "_session", None)
     monkeypatch.setattr(gestures, "_fetch_thread", None)
+
+    def refuse_http(*_args: object, **_kwargs: object) -> None:
+        raise httpx.ConnectError("tests must not reach the network")
+
+    # The backend's voice list falls back to the built-in one; tests that need it fake httpx.get themselves.
+    monkeypatch.setattr(httpx, "get", refuse_http)

@@ -31,12 +31,12 @@ from reachy_home.config import (
     get_default_voice,
     get_hf_session_url,
     set_custom_profile,
-    get_available_voices,
     get_hf_direct_ws_url,
     build_hf_direct_ws_url,
     has_hf_realtime_target,
     parse_hf_direct_target,
     normalize_gestures_level,
+    refresh_available_voices,
     get_hf_connection_selection,
     refresh_runtime_config_from_env,
 )
@@ -567,8 +567,8 @@ class LocalStream:
         }
 
     async def get_available_voices(self) -> list[str]:
-        """Return the voices available for the Hugging Face backend."""
-        return get_available_voices()
+        """Return the TTS server's voices, read again so a newly uploaded one shows up."""
+        return await asyncio.to_thread(refresh_available_voices)
 
     def get_current_voice(self) -> str:
         """Return the active personality's voice, read from the live handler."""

@@ -3,6 +3,7 @@
 import sys
 import subprocess
 
+import httpx
 import pytest
 
 from reachy_home import config
@@ -90,3 +91,31 @@ def test_gestures_level_follows_environment(
     monkeypatch.setattr(config.config, "GESTURES_LEVEL", "unset")
     config.refresh_runtime_config_from_env()
     assert config.config.GESTURES_LEVEL == expected
+
+
+def test_voices_are_listed_beside_the_direct_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The local backend's voices replace the built-in list; a failed read keeps the last one; the hosted one is not asked."""
+    requested: list[str] = []
+    answers: list[httpx.Response] = [
+        httpx.Response(200, json={"voices": ["brian", "default", "pip", "zoe"]}),
+        httpx.Response(503),
+    ]
+
+    def get(url: str, **_kwargs: object) -> httpx.Response:
+        requested.append(url)
+        response = answers.pop(0)
+        response.request = httpx.Request("GET", url)
+        return response
+
+    monkeypatch.setattr(config.httpx, "get", get)
+    monkeypatch.setattr(config, "_live_voices", [])
+    monkeypatch.setattr(config.config, "HF_REALTIME_CONNECTION_MODE", "local")
+    monkeypatch.setattr(config.config, "HF_REALTIME_WS_URL", "ws://backend.lan:80/v1/realtime")
+
+    assert config.refresh_available_voices() == ["brian", "pip", "zoe"]
+    assert config.refresh_available_voices() == ["brian", "pip", "zoe"]
+    assert requested == ["http://backend.lan:80/v1/audio/voices"] * 2
+
+    monkeypatch.setattr(config.config, "HF_REALTIME_CONNECTION_MODE", "deployed")
+    config.refresh_available_voices()
+    assert len(requested) == 2

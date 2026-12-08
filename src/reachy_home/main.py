@@ -126,6 +126,7 @@ def run(
         config,
         set_instance_path,
         set_custom_profile,
+        refresh_available_voices,
         get_hf_connection_selection,
         resolve_app_timeout_minutes,
         refresh_runtime_config_from_env,
@@ -202,6 +203,8 @@ def run(
 
     people = People(robot, IdentityClient(config.IDENTITY_URL), instance_path)
     attention.on_face = people.see
+    # Before the tools load: the accessory-personality tool reads the voice list into its schema on import.
+    refresh_available_voices(timeout=3.0)
 
     deps = ToolDependencies(
         reachy_mini=robot,

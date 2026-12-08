@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, parse_qsl, urlunsplit
 from importlib.resources import files
 
+import httpx
 from dotenv import find_dotenv, load_dotenv
 from platformdirs import user_config_dir
 
@@ -49,18 +50,12 @@ DEFAULT_PROFILES_DIRECTORY = _resolve_default_profiles_directory()
 USER_PERSONALITIES_DIRNAME = "user_personalities"
 TERMINAL_USER_PERSONALITIES_DIRECTORY = Path("external_content") / USER_PERSONALITIES_DIRNAME
 
-# Qwen3-TTS CustomVoice speaker catalog from the deployed Hugging Face backend.
-HF_AVAILABLE_VOICES: list[str] = [
-    "Aiden",
-    "Ryan",
-    "Dylan",
-    "Eric",
-    "Ono_Anna",
-    "Serena",
-    "Sohee",
-    "Uncle_Fu",
-    "Vivian",
-]
+# The uploaded voices of our TTS (Qwen3-TTS Base clones them), offered until the backend lists its own.
+HF_AVAILABLE_VOICES: list[str] = ["pip", "brian", "elise", "marin"]
+# The voices the direct backend last listed; empty until it is read.
+_live_voices: list[str] = []
+# The TTS server's built-in fallback speaker, not one of our voices.
+_UNLISTED_VOICES = frozenset({"default"})
 
 
 @dataclass(frozen=True)
@@ -110,7 +105,7 @@ class HFBackendDefaults:
     # Users who need a custom target should use HF_REALTIME_CONNECTION_MODE=local
     # with HF_REALTIME_WS_URL.
     session_url: str = HF_REALTIME_SESSION_PROXY_URL
-    voice: str = "Aiden"
+    voice: str = "pip"
     direct_port: int = 8765
 
 
@@ -571,8 +566,25 @@ def resolve_instance_path(legacy: Path) -> Path:
 
 
 def get_available_voices() -> list[str]:
-    """Return the curated Hugging Face voice list."""
-    return list(HF_AVAILABLE_VOICES)
+    """Return the voices the TTS server last listed, or the built-in list before it has been read."""
+    return list(_live_voices or HF_AVAILABLE_VOICES)
+
+
+def refresh_available_voices(timeout: float = 5.0) -> list[str]:
+    """Read the voices beside the direct realtime backend (GET <base>/audio/voices); keep the last list when it cannot."""
+    ws_url = get_hf_direct_ws_url()
+    if ws_url is None or normalize_hf_connection_mode(config.HF_REALTIME_CONNECTION_MODE) != HF_LOCAL_CONNECTION_MODE:
+        return get_available_voices()
+    try:
+        response = httpx.get(f"{parse_hf_realtime_url(ws_url).base_url}/audio/voices", timeout=timeout)
+        response.raise_for_status()
+        voices = [v for v in response.json()["voices"] if isinstance(v, str) and v not in _UNLISTED_VOICES]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        logger.warning("Could not list the voices of the backend at %s: %s", ws_url, e)
+    else:
+        if voices:
+            _live_voices[:] = voices
+    return get_available_voices()
 
 
 def get_default_voice() -> str:

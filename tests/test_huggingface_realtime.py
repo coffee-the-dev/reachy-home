@@ -537,11 +537,11 @@ def test_handler_ignores_unsupported_hf_profile_voice(monkeypatch: Any) -> None:
 
 def test_handler_normalizes_hf_voice_case(monkeypatch: Any) -> None:
     """Lowercase Hugging Face speaker names should resolve to the curated UI value."""
-    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "serena")
+    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "ELISE")
 
     handler = HuggingFaceRealtimeHandler(ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock()))
 
-    assert handler.get_current_voice() == "Serena"
+    assert handler.get_current_voice() == "elise"
 
 
 @pytest.mark.parametrize("raw_language", [None, "", " \t "])
@@ -764,7 +764,7 @@ async def test_build_realtime_client_deployed_resolves_hf_token(
 async def test_apply_personality_uses_selected_voice_for_lb_allocated_sessions(monkeypatch: Any) -> None:
     """Live personality updates should honor the selected Qwen CustomVoice speaker."""
     monkeypatch.setattr(hf_mod, "get_session_instructions", lambda _instance_path=None: "new instructions")
-    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "Serena")
+    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "elise")
     monkeypatch.setattr(config, "HF_REALTIME_SESSION_URL", "https://lb.example.test/session")
 
     captured_update: dict[str, Any] = {}
@@ -785,7 +785,7 @@ async def test_apply_personality_uses_selected_voice_for_lb_allocated_sessions(m
     assert "restarted realtime session" in result.lower()
     session = captured_update["session"]
     assert session["instructions"] == "new instructions"
-    assert session["audio"]["output"]["voice"] == "Serena"
+    assert session["audio"]["output"]["voice"] == "elise"
 
 
 @pytest.mark.asyncio
@@ -862,13 +862,13 @@ async def test_change_voice_updates_live_hf_session_without_restart(monkeypatch:
     restart = AsyncMock(return_value=None)
     monkeypatch.setattr(handler, "_restart_session", restart)
 
-    result = await handler.change_voice("Serena")
+    result = await handler.change_voice("elise")
 
-    assert result == "Voice changed to Serena."
-    assert handler.get_current_voice() == "Serena"
+    assert result == "Voice changed to elise."
+    assert handler.get_current_voice() == "elise"
     restart.assert_not_awaited()
     session = captured_update["session"]
-    assert session["audio"]["output"]["voice"] == "Serena"
+    assert session["audio"]["output"]["voice"] == "elise"
 
 
 @pytest.mark.asyncio
@@ -1312,14 +1312,14 @@ async def test_applying_a_personality_drops_the_manual_voice(monkeypatch: pytest
     """A voice picked from Settings must not follow you into the next personality."""
     handler = _plain_handler()
     monkeypatch.setattr(hf_mod, "get_session_instructions", lambda _instance_path=None: "test")
-    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "Serena")
+    monkeypatch.setattr(hf_mod, "get_session_voice", lambda default=HF_DEFAULT_VOICE: "elise")
     monkeypatch.setattr(hf_mod.core_tools, "initialize_tools", lambda **_kwargs: None)
     handler._voice_override = "Dylan"
 
     await handler.apply_personality("sorry_bro")
 
     assert handler._voice_override is None
-    assert handler.get_current_voice() == "Serena"
+    assert handler.get_current_voice() == "elise"
 
 
 @pytest.mark.asyncio
@@ -1331,14 +1331,15 @@ async def test_swapping_personality_and_back_restores_the_picked_voice(
     monkeypatch.setattr(config, "INSTANCE_PATH", tmp_path)
     monkeypatch.setattr(config, "REACHY_MINI_CUSTOM_PROFILE", "hype_bot")
     monkeypatch.setattr(hf_mod.core_tools, "initialize_tools", lambda **_kwargs: None)
-    write_profile_voice_override("hype_bot", "Serena", tmp_path)
+    write_profile_voice_override("hype_bot", "elise", tmp_path)
     handler = _plain_handler()
 
     await handler.apply_personality("captain_circuit")
-    assert handler.get_current_voice() == "Eric"
+    # captain_circuit names "Eric", a voice the backend does not have, so it speaks the default.
+    assert handler.get_current_voice() == HF_DEFAULT_VOICE
 
     await handler.apply_personality("hype_bot")
-    assert handler.get_current_voice() == "Serena"
+    assert handler.get_current_voice() == "elise"
 
 
 @pytest.mark.asyncio
