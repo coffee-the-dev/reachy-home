@@ -83,6 +83,12 @@ _RESPONSE_DONE_TIMEOUT: Final[float] = 30.0
 _RESPONSE_REJECTION_RETRY_DELAY: Final[float] = 0.5
 # A microphone frame that cannot be sent for this long means a dead link.
 AUDIO_SEND_TIMEOUT_S: Final[float] = 5.0
+# Sent with every camera picture. Alone, a picture reads as "describe this": the model captioned the room or took
+# another picture instead of answering. Worded to stay true once the backend drops old pictures from the history.
+CAMERA_PICTURE_NOTE: Final[str] = (
+    "[A picture from your camera. Use it to answer what they asked, as part of the conversation: react to what "
+    "they wanted you to see, in your own words; don't describe the whole scene.]"
+)
 # The gesture model loads this long after the first reply has finished playing, checked at this interval.
 _GESTURE_LOAD_MARGIN_S: Final[float] = 0.5
 _GESTURE_LOAD_POLL_S: Final[float] = 0.25
@@ -1208,6 +1214,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         "type": "message",
                         "role": "user",
                         "content": [
+                            {"type": "input_text", "text": CAMERA_PICTURE_NOTE},
                             {
                                 "type": "input_image",
                                 "image_url": f"data:image/jpeg;base64,{b64_im}",

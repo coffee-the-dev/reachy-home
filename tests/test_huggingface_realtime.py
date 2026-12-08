@@ -1152,6 +1152,25 @@ async def test_handle_tool_result_error_is_reported_and_prompts_response() -> No
 
 
 @pytest.mark.asyncio
+async def test_a_camera_picture_goes_to_the_model_with_what_it_is_for() -> None:
+    """The picture follows the tool result as a user message that says what to do with it, not a bare image."""
+    handler = _plain_handler()
+    handler.connection = _FakeConnection()
+    note = ToolNotification(
+        id="c1", tool_name="camera", is_idle_tool_call=False, status=ToolState.COMPLETED, result={"b64_im": "QUJD"}
+    )
+
+    await handler._handle_tool_result(note)
+
+    output, picture = (call.kwargs["item"] for call in handler.connection.conversation.item.create.await_args_list)
+    assert output == {"type": "function_call_output", "call_id": "c1", "output": json.dumps({"image_attached": True})}
+    assert picture["content"] == [
+        {"type": "input_text", "text": hf_mod.CAMERA_PICTURE_NOTE},
+        {"type": "input_image", "image_url": "data:image/jpeg;base64,QUJD"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_handle_tool_result_no_connection_is_dropped() -> None:
     """With no connection the tool result is dropped without enqueuing anything."""
     handler = _plain_handler()
