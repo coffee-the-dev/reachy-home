@@ -19,6 +19,7 @@ import reachy_home.console as console_mod
 from reachy_home.config import HF_AVAILABLE_VOICES, config
 from reachy_home.console import LocalStream
 from reachy_home.streaming import AdditionalOutputs
+from reachy_home.idle_moves import IDLE_MOVE_NAMES
 from reachy_home.rfid_routes import RfidController
 from reachy_home.profile_voices import read_profile_voice_override
 from reachy_home.settings_store import read_settings
@@ -1730,6 +1731,57 @@ def test_gestures_level_applies_live_and_survives_restart(
     config.GESTURES_LEVEL = "when_sure"
     console_mod.load_settings_into_runtime(tmp_path)
     assert config.GESTURES_LEVEL == level
+
+
+def test_idle_move_weights_apply_live_and_survive_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Changing one idle move's weight keeps the others, takes effect at once and is still there after a restart."""
+    monkeypatch.setattr(config, "IDLE_MOVE_WEIGHTS", {})
+    app = FastAPI()
+    stream = LocalStream(MagicMock(), _rpc_robot(), settings_app=app, instance_path=tmp_path)
+    stream._init_settings_ui_if_needed()
+
+    _rpc_call(app, "idle.set_weights", {"weights": {"yawning": 3}})
+    weights = _rpc_call(app, "idle.set_weights", {"weights": {"sneezing": 0}})["result"]["weights"]
+
+    assert weights["yawning"] == 3.0 and weights["sneezing"] == 0.0 and weights["stretching"] == 1.0
+    assert _rpc_call(app, "conversation.status")["result"]["idle_move_weights"] == weights
+    config.IDLE_MOVE_WEIGHTS = {}
+    console_mod.load_settings_into_runtime(tmp_path)
+    assert config.IDLE_MOVE_WEIGHTS == {"yawning": 3.0, "sneezing": 0.0}
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [{"flying": 1}, {"yawning": -1}, {"yawning": 11}, {"yawning": True}, {"yawning": None}, {}, "yawning"],
+)
+def test_invalid_idle_move_weights_save_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weights: object
+) -> None:
+    """Unknown moves and weights outside 0 to 10 are refused."""
+    monkeypatch.setattr(config, "IDLE_MOVE_WEIGHTS", {})
+    app = FastAPI()
+    stream = LocalStream(MagicMock(), _rpc_robot(), settings_app=app, instance_path=tmp_path)
+    stream._init_settings_ui_if_needed()
+
+    error = _rpc_call(app, "idle.set_weights", {"weights": weights})["error"]
+
+    assert error["data"]["reason"] == "invalid_params"
+    assert config.IDLE_MOVE_WEIGHTS == {}
+    assert read_settings(tmp_path).idle_move_weights is None
+
+
+def test_idle_moves_cannot_all_be_turned_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last move with a chance cannot be set to 0, or a random idle move would have nothing to pick."""
+    monkeypatch.setattr(config, "IDLE_MOVE_WEIGHTS", dict.fromkeys(IDLE_MOVE_NAMES[1:], 0.0))
+    app = FastAPI()
+    stream = LocalStream(MagicMock(), _rpc_robot(), settings_app=app, instance_path=tmp_path)
+    stream._init_settings_ui_if_needed()
+
+    error = _rpc_call(app, "idle.set_weights", {"weights": {IDLE_MOVE_NAMES[0]: 0}})["error"]
+
+    assert error["data"]["reason"] == "invalid_params"
+    assert IDLE_MOVE_NAMES[0] not in config.IDLE_MOVE_WEIGHTS
+    assert read_settings(tmp_path).idle_move_weights is None
 
 
 @pytest.mark.parametrize("invalid", ["always", 0.4, None])

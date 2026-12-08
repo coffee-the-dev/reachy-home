@@ -5,6 +5,7 @@ Ported from reachy_alive (https://huggingface.co/spaces/HTurlet15/reachy_alive, 
 
 import functools
 
+from reachy_home.config import config
 from reachy_home.idle_moves.base import IdleMove, LibraryMove
 from reachy_home.idle_moves.yawning import Yawning
 from reachy_home.dance_emotion_moves import emotions_library, load_public_recorded_moves
@@ -19,6 +20,14 @@ POLLEN_MOVES = ("boredom1", "tired1", "serenity1", "curious1", "lonely1")
 # Recorded by hand in Marionette for reachy_alive.
 MARIONETTE_MOVES = ("hiccup-full",)
 IDLE_MOVE_NAMES = ("yawning", "stretching", "sneezing", *MARIONETTE_MOVES, *POLLEN_MOVES)
+# Relative chances of a random idle move, changed in Settings → Movement; a sneeze is a surprise, not a habit.
+DEFAULT_IDLE_MOVE_WEIGHTS = {**dict.fromkeys(IDLE_MOVE_NAMES, 1.0), "sneezing": 0.2}
+MAX_IDLE_MOVE_WEIGHT = 10.0
+
+
+def idle_move_weights() -> dict[str, float]:
+    """Return every idle move's chance weight: the saved ones over the defaults."""
+    return {name: config.IDLE_MOVE_WEIGHTS.get(name, weight) for name, weight in DEFAULT_IDLE_MOVE_WEIGHTS.items()}
 
 
 @functools.cache

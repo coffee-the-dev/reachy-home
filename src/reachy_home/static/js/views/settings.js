@@ -13,6 +13,7 @@ import {
   saveAttention,
   setGesturesEnabled,
   setGesturesLevel,
+  setIdleMoveWeights,
   untilReady,
 } from "../api.js";
 import { SHOW_LATENCIES_KEY } from "../constants.js";
@@ -376,6 +377,19 @@ function gestureStop(level) {
   return index === -1 ? DEFAULT_GESTURE_STOP : index;
 }
 
+// The settings' names for idle moves; the backend's are recording ids.
+const IDLE_MOVE_LABELS = {
+  yawning: "Yawn",
+  stretching: "Stretch",
+  sneezing: "Sneeze",
+  "hiccup-full": "Hiccups",
+  boredom1: "Bored",
+  tired1: "Tired",
+  serenity1: "Serene",
+  curious1: "Curious",
+  lonely1: "Lonely",
+};
+
 function buildMovementSection() {
   const gestures = h("input", { type: "checkbox", name: "gestures_enabled", disabled: "disabled" });
   const status = h("p", { class: "settings-status", role: "status", "aria-live": "polite" });
@@ -405,6 +419,12 @@ function buildMovementSection() {
         h("span", { class: "settings-hint" }, "Lively")),
       expressivenessValue,
       expressivenessHint));
+  const idleList = h("div", { class: "settings-field-row" });
+  const idlePanel = h("details", { class: "settings-subsection" },
+    h("summary", {}, "Idle moves"),
+    h("p", { class: "settings-hint" },
+      "How likely each move is when the robot plays one after a quiet spell, relative to the others: 2 is twice as likely as 1, and 0 never plays it."),
+    idleList);
   const element = h("section", { class: "settings-section" },
     h("h2", { class: "settings-section-title" }, "Movement"),
     h("div", { class: "settings-form" },
@@ -413,6 +433,7 @@ function buildMovementSection() {
           h("span", { class: "settings-hint" },
             "Play a short emotion that fits what the robot says and hears. The first time, a 118 MB model downloads after the next reply."))),
       expressivenessPanel,
+      idlePanel,
       status));
 
   // Saved and applied as soon as it is switched: the conversation reads it for every sentence.
@@ -458,6 +479,41 @@ function buildMovementSection() {
       expressiveness.disabled = !gestures.checked;
     }
   });
+
+  const idleInputs = {};
+  let savedIdleWeights = {};
+  const showIdleWeights = (weights) => {
+    for (const [name, weight] of Object.entries(weights)) {
+      if (!idleInputs[name]) {
+        const input = h("input", {
+          type: "number", name: `idle_${name}`, inputmode: "decimal", class: "settings-input", min: "0", max: "10", step: "0.1",
+        });
+        // Saved as soon as a weight is changed; the next idle move uses it.
+        input.addEventListener("change", () => saveIdleWeight(name, input));
+        idleInputs[name] = input;
+        idleList.append(h("label", { class: "settings-field" },
+          h("span", { class: "settings-label" }, IDLE_MOVE_LABELS[name] || name), input));
+      }
+      idleInputs[name].value = String(weight);
+    }
+  };
+  const saveIdleWeight = async (name, input) => {
+    input.disabled = true;
+    status.classList.remove("is-error");
+    status.textContent = "Saving…";
+    try {
+      // A blank or unreadable entry goes as null, which the backend refuses, instead of silently becoming 0.
+      const result = await setIdleMoveWeights({ [name]: input.valueAsNumber });
+      savedIdleWeights = result.weights;
+      status.textContent = "Idle moves saved.";
+    } catch (error) {
+      status.textContent = `Failed to save: ${describeError(error)}`;
+      status.classList.add("is-error");
+    } finally {
+      showIdleWeights(savedIdleWeights);
+      input.disabled = false;
+    }
+  };
   return {
     element,
     syncFromStatus(payload) {
@@ -469,6 +525,10 @@ function buildMovementSection() {
         showGestureStop(savedStop);
       }
       expressiveness.disabled = !gestures.checked;
+      if (payload.idle_move_weights) {
+        savedIdleWeights = payload.idle_move_weights;
+        showIdleWeights(savedIdleWeights);
+      }
     },
   };
 }

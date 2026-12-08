@@ -157,6 +157,8 @@ export const saveSpeechConfig = (payload) => rpcCall("speech.config", payload);
 export const setGesturesEnabled = (enabled) => rpcCall("gestures.set_enabled", { enabled });
 /** level: "when_necessary", "when_sure", "when_unsure" or "every_sentence", calmest first. */
 export const setGesturesLevel = (level) => rpcCall("gestures.set_level", { level });
+/** weights: any subset of {idle move name: relative chance, 0 to 10}; answers with every move's weight. */
+export const setIdleMoveWeights = (weights) => rpcCall("idle.set_weights", { weights });
 
 export const getAttention = () => rpcCall("attention.get");
 /** Any subset of the attention settings; answers with all of them plus the current mode and detector state. */

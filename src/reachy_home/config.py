@@ -376,6 +376,8 @@ class Config:
     REALTIME_TRANSCRIPTION_LANGUAGE = normalize_transcription_language(os.getenv(REALTIME_TRANSCRIPTION_LANGUAGE_ENV))
     # Languages saved for one personality, keyed by canonical profile name; they win over the one above.
     PROFILE_LANGUAGES: dict[str, str] = {}
+    # Idle move chance weights saved in Settings, by move name; moves not listed keep their default.
+    IDLE_MOVE_WEIGHTS: dict[str, float] = {}
     MEMORY_ENABLED = _env_flag(MEMORY_ENABLED_ENV, default=True)
     CAMERA_ENABLED = _env_flag(CAMERA_ENABLED_ENV, default=True)
     LOCAL_VAD_ENABLED = _env_flag("LOCAL_VAD_ENABLED", default=True)

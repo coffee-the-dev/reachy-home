@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 import pytest
 
 import reachy_home.tools.play_idle_move as play_idle_move_mod
+from reachy_home.config import config
+from reachy_home.idle_moves import IDLE_MOVE_NAMES
 from reachy_home.idle_moves.base import IdleMove, SoundCue
 from reachy_home.tools.core_tools import ToolDependencies
 
@@ -44,3 +46,12 @@ async def test_unknown_move_is_an_error_and_moves_nothing(deps: ToolDependencies
     assert "error" in result
     deps.movement_manager.queue_move.assert_not_called()
     deps.reachy_mini.media.play_sound.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_random_move_follows_the_saved_weights(deps: ToolDependencies, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With every other move's weight at 0, a random idle move is always the one left."""
+    monkeypatch.setattr(config, "IDLE_MOVE_WEIGHTS", {**dict.fromkeys(IDLE_MOVE_NAMES, 0.0), "yawning": 0.5})
+
+    for _ in range(20):
+        assert (await play_idle_move_mod.PlayIdleMove()(deps))["move"] == "yawning"

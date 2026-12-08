@@ -10,6 +10,7 @@ unrelated key).
 """
 
 import json
+import math
 import logging
 import threading
 from typing import Any
@@ -46,6 +47,7 @@ class AppSettings:
     local_barge_in_enabled: bool | None = None
     gestures_enabled: bool | None = None
     gestures_level: str | None = None
+    idle_move_weights: dict[str, float] | None = None
     attention: dict[str, Any] | None = None
 
 
@@ -86,6 +88,28 @@ def _profile_languages(payload: dict[str, Any], path: Path) -> dict[str, str] | 
     return languages
 
 
+def _idle_move_weights(payload: dict[str, Any], path: Path) -> dict[str, float] | None:
+    """Return the stored idle move weights, dropping unusable entries."""
+    value = payload.get("idle_move_weights")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        logger.warning("Ignoring malformed idle_move_weights in %s", path)
+        return None
+    weights = {
+        name: float(weight)
+        for name, weight in value.items()
+        if isinstance(name, str)
+        and isinstance(weight, (int, float))
+        and not isinstance(weight, bool)
+        and math.isfinite(weight)
+        and weight >= 0
+    }
+    if len(weights) != len(value):
+        logger.warning("Ignoring malformed idle_move_weights entries in %s", path)
+    return weights
+
+
 def _read_unlocked(path: Path | None) -> AppSettings:
     if path is None or not path.exists():
         return AppSettings()
@@ -109,6 +133,7 @@ def _read_unlocked(path: Path | None) -> AppSettings:
         local_barge_in_enabled=_flag(payload, "local_barge_in_enabled"),
         gestures_enabled=_flag(payload, "gestures_enabled"),
         gestures_level=normalize_gestures_level(payload.get("gestures_level")),
+        idle_move_weights=_idle_move_weights(payload, path),
         attention=payload["attention"] if isinstance(payload.get("attention"), dict) else None,
     )
 
@@ -162,6 +187,8 @@ def apply_settings_to_runtime(settings: AppSettings) -> None:
         config.GESTURES_ENABLED = settings.gestures_enabled
     if settings.gestures_level is not None:
         config.GESTURES_LEVEL = settings.gestures_level
+    if settings.idle_move_weights is not None:
+        config.IDLE_MOVE_WEIGHTS = dict(settings.idle_move_weights)
 
 
 def load_settings_into_runtime(instance_path: str | Path | None) -> AppSettings:

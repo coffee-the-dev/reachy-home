@@ -42,6 +42,7 @@ from reachy_home.config import (
 )
 from reachy_home.prompts import get_session_voice, get_session_language, get_session_instructions
 from reachy_home.streaming import AdditionalOutputs, audio_to_float32
+from reachy_home.idle_moves import MAX_IDLE_MOVE_WEIGHT, DEFAULT_IDLE_MOVE_WEIGHTS, idle_move_weights
 from reachy_home.rfid_routes import RfidController, register_rfid_methods
 from reachy_home.memory_routes import register_memory_methods
 from reachy_home.people_routes import register_people_methods
@@ -482,6 +483,10 @@ class LocalStream:
         """Set how readily the robot gestures, for this run and the next ones; the next sentence uses it."""
         self._save_settings(AppSettings(gestures_level=level))
 
+    def _set_idle_move_weights(self, weights: dict[str, float]) -> None:
+        """Change how likely each random idle move is, for this run and the next ones; the next idle move uses it."""
+        self._save_settings(AppSettings(idle_move_weights={**config.IDLE_MOVE_WEIGHTS, **weights}))
+
     def _set_language(self, language: str, scope: LanguageScope) -> str:
         """Save the conversation language for the active personality or all of them, then reconnect."""
         if scope == "profile":
@@ -683,6 +688,7 @@ class LocalStream:
                 "local_barge_in_enabled": config.LOCAL_BARGE_IN_ENABLED,
                 "gestures_enabled": config.GESTURES_ENABLED,
                 "gestures_level": config.GESTURES_LEVEL,
+                "idle_move_weights": idle_move_weights(),
                 "vision_enabled": bool(self._tool_deps and self._tool_deps.camera_enabled),
                 **backend_connection,
                 **self._nfc_status(),
@@ -817,9 +823,35 @@ class LocalStream:
             self._set_gestures_level(level)
             return {"level": config.GESTURES_LEVEL}
 
+        def _rpc_idle_set_weights(params: dict[str, object]) -> dict[str, object]:
+            weights = params.get("weights")
+            if not isinstance(weights, dict) or not weights:
+                raise JsonRpcError("weights must map idle move names to numbers", reason="invalid_params", code=-32602)
+            for name, weight in weights.items():
+                if name not in DEFAULT_IDLE_MOVE_WEIGHTS:
+                    raise JsonRpcError(f"unknown idle move {name!r}", reason="invalid_params", code=-32602)
+                # Also refuses NaN, which no comparison accepts.
+                if (
+                    isinstance(weight, bool)
+                    or not isinstance(weight, (int, float))
+                    or not 0 <= weight <= MAX_IDLE_MOVE_WEIGHT
+                ):
+                    raise JsonRpcError(
+                        f"{name} must be a number from 0 to {MAX_IDLE_MOVE_WEIGHT:g}",
+                        reason="invalid_params",
+                        code=-32602,
+                    )
+            if not any({**idle_move_weights(), **weights}.values()):
+                raise JsonRpcError(
+                    "at least one idle move needs a weight above 0", reason="invalid_params", code=-32602
+                )
+            self._set_idle_move_weights({name: float(weight) for name, weight in weights.items()})
+            return {"weights": idle_move_weights()}
+
         rpc.register("speech.config", _rpc_speech_config)
         rpc.register("gestures.set_enabled", _rpc_gestures_set_enabled)
         rpc.register("gestures.set_level", _rpc_gestures_set_level)
+        rpc.register("idle.set_weights", _rpc_idle_set_weights)
         rpc.mount(settings_app)
         self._rpc = rpc
 
