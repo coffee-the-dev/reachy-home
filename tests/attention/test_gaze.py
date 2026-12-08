@@ -2,13 +2,15 @@ import math
 
 import pytest
 
+from reachy_mini.utils import create_head_pose
 from reachy_home.attention.gaze import (
     BODY_SPEED_DEG_S,
     HEAD_SPEED_DEG_S,
-    MAX_BODY_YAW_RAD,
     MAX_GAZE_YAW_RAD,
     BODY_ACCEL_DEG_S2,
     HEAD_ACCEL_DEG_S2,
+    MAX_POSE_BODY_YAW_RAD,
+    MAX_POSE_HEAD_YAW_RAD,
     MAX_HEAD_RELATIVE_YAW_RAD,
     Gaze,
     ThrashGuard,
@@ -50,8 +52,21 @@ def test_a_target_out_of_reach_stops_at_the_limits() -> None:
 
     assert all(abs(yaw) <= MAX_GAZE_YAW_RAD + 1e-9 for yaw, _, _ in poses)
     *_, (yaw, _, body) = poses
-    assert body == pytest.approx(-MAX_BODY_YAW_RAD, abs=1e-2)
+    assert body == pytest.approx(-MAX_GAZE_YAW_RAD, abs=1e-2)
     assert yaw == pytest.approx(-MAX_GAZE_YAW_RAD, abs=1e-2)
+
+
+def test_a_move_turning_far_at_the_gaze_limit_never_flips_the_head_or_overturns_the_body() -> None:
+    """A move's own 80° turn on top of a gaze at its limit stays inside the pose limits instead of wrapping past 180°."""
+    follower = GazeFollower()
+    move_head = create_head_pose(yaw=80.0, degrees=True)
+    for _ in range(int(8 * 60)):
+        head, body_yaw = follower.apply(Gaze(math.radians(170.0), 0.0), DT, move_head, math.radians(60.0))
+        head_yaw = math.atan2(head[1, 0], head[0, 0])
+        assert 0.0 < head_yaw <= MAX_POSE_HEAD_YAW_RAD + 1e-9
+        assert body_yaw <= MAX_POSE_BODY_YAW_RAD + 1e-9
+    assert head_yaw == pytest.approx(MAX_POSE_HEAD_YAW_RAD, abs=1e-3)
+    assert body_yaw == pytest.approx(MAX_POSE_BODY_YAW_RAD)
 
 
 @pytest.mark.parametrize("turn_deg", [30.0, 120.0, -140.0])
