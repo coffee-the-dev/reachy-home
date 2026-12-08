@@ -886,6 +886,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 await self._run_realtime_session()
             except ConnectionClosedError as e:
                 if not self._session_restart_requested:
+                    # Count failures in a row: a session that connected and later dropped starts the count again.
+                    if self._connected_event.is_set():
+                        attempt = 1
                     logger.warning(
                         "Realtime websocket closed unexpectedly (attempt %d/%d): %s", attempt, max_attempts, e
                     )

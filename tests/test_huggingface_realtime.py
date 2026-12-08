@@ -187,6 +187,35 @@ async def test_unavailable_local_vad_does_not_prevent_startup(
 
 
 @pytest.mark.asyncio
+async def test_drops_of_connected_sessions_never_use_up_the_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long conversation survives any number of drops; only sessions that never connect make it give up."""
+    handler = HuggingFaceRealtimeHandler(ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock()))
+    monkeypatch.setattr(config, "LOCAL_VAD_ENABLED", False)
+    monkeypatch.setattr(config, "GESTURES_ENABLED", False)
+    monkeypatch.setattr(handler, "_build_realtime_client", AsyncMock())
+    monkeypatch.setattr(hf_mod.asyncio, "sleep", AsyncMock())
+    sessions = 0
+
+    async def connect_then_drop(drops: int, connects: bool) -> None:
+        nonlocal sessions
+        sessions += 1
+        if connects:
+            handler._connected_event.set()
+        if sessions <= drops:
+            raise hf_mod.ConnectionClosedError(None, None)
+
+    monkeypatch.setattr(handler, "_run_realtime_session", lambda: connect_then_drop(5, connects=True))
+    await handler.start_up()
+    assert sessions == 6
+
+    sessions = 0
+    monkeypatch.setattr(handler, "_run_realtime_session", lambda: connect_then_drop(5, connects=False))
+    with pytest.raises(hf_mod.ConnectionClosedError):
+        await handler.start_up()
+    assert sessions == 3
+
+
+@pytest.mark.asyncio
 async def test_server_session_exit_clears_active_listening(monkeypatch: pytest.MonkeyPatch) -> None:
     """Disconnect releases both votes and cancels any microphone timeout."""
     movement_manager = MagicMock()
