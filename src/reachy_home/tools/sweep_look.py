@@ -34,6 +34,10 @@ class SweepLook(Tool):
         head_joints, antenna_joints = deps.reachy_mini.get_current_joint_positions()
         current_body_yaw = head_joints[0]
         current_antennas = (antenna_joints[0], antenna_joints[1])
+        if deps.attention is not None:
+            # Moves play on top of the gaze, which the measured pose already includes: counting it twice jumps the
+            # body by the whole gaze when the sweep ends.
+            current_head_pose, current_body_yaw = create_head_pose(0, 0, 0, 0, 0, 0, degrees=False), 0.0
         max_angle = 0.9 * np.pi
         transition_duration = 3.0
         hold_duration = 1.0
