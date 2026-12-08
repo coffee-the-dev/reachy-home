@@ -36,6 +36,7 @@ Conversational app for the Reachy Mini robot combining realtime voice, vision, p
 - Low-latency audio conversation through the Hugging Face realtime backend, using the built-in server or a local endpoint.
 - Vision is handled by the realtime backend when the `camera` tool is used.
 - Layered motion system queues primary moves (dances, emotions, goto poses, breathing) while blending speech-reactive wobble.
+- Idle life from [reachy_alive](https://huggingface.co/spaces/HTurlet15/reachy_alive) (Apache-2.0): reachy_alive's breathing, and after every 25–60 s of quiet a yawn, stretch, sneeze, hiccups or a recorded mood, with their sounds (`play_idle_move`). The recorded moves come from the public [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and Pollen emotions datasets, downloaded on first use.
 - Async tools integrate motion, camera capture, and MCP Tool Spaces. The optional web UI (`--ui`) manages conversations, personalities, tools, and settings, and its Talk view can show the live transcript. The backend's per-turn latencies appear there when **Settings → Developer options → Show response latencies** is on; the choice is saved across launches.
 
 ## Architecture
@@ -213,6 +214,7 @@ Every bundled profile enables `head_tracking` by default; users can still disabl
 | `stop_emotion` | Clear queued emotions. | Core install only. |
 | `camera` | Capture the latest camera frame and analyze it with the selected realtime backend. | Core install only. Requires the camera (disable with `--no-camera`). |
 | `idle_do_nothing` | Explicitly remain idle during an idle turn. Not intended for normal conversation turns. | Core install only. |
+| `play_idle_move` | Play one of reachy_alive's idle moves with its sounds; the idle policy calls it after 25–60 s of quiet. | Core install only. Downloads the [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and emotions datasets on first use. |
 | `move_head` | Queue a head pose change (left/right/up/down/front). | Core install only. |
 | `head_tracking` | Follow the user's face with the head, or stop following. | Core install only. Requires a daemon with the `vision` extra and a camera. |
 | `go_to_sleep` | Run Reachy's sleep movement and stop the current app after an explicit user request. | Core install only. |

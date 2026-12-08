@@ -1,5 +1,6 @@
 from __future__ import annotations
 import time
+import random
 import asyncio
 import logging
 from abc import ABC, abstractmethod
@@ -41,7 +42,8 @@ class VADStatus(TypedDict):
 class ConversationHandler(AsyncStreamHandler, ABC):
     """Shared app handler contract and idle behavior for realtime conversation backends."""
 
-    IDLE_BEHAVIOR_THRESHOLD_S: ClassVar[float] = 180.0
+    # Each wait for the next idle behavior is drawn from this range, like reachy_alive's idle manager.
+    IDLE_BEHAVIOR_DELAY_RANGE_S: ClassVar[tuple[float, float]] = (25.0, 60.0)
 
     deps: ToolDependencies
     tool_manager: BackgroundToolManager
@@ -66,6 +68,7 @@ class ConversationHandler(AsyncStreamHandler, ABC):
         self.playback_ready.set()
         self.last_activity_time = time.monotonic()
         self.last_idle_behavior_time = self.last_activity_time
+        self.idle_behavior_delay_s = random.uniform(*self.IDLE_BEHAVIOR_DELAY_RANGE_S)
 
     def set_activity_observer(self, observer: Callable[[str], None] | None) -> None:
         """Attach or detach an activity observer. Pass None to clear."""
@@ -120,8 +123,8 @@ class ConversationHandler(AsyncStreamHandler, ABC):
         idle_duration = now - self.last_activity_time
         idle_behavior_duration = now - self.last_idle_behavior_time
         if (
-            idle_duration > self.IDLE_BEHAVIOR_THRESHOLD_S
-            and idle_behavior_duration > self.IDLE_BEHAVIOR_THRESHOLD_S
+            idle_duration > self.idle_behavior_delay_s
+            and idle_behavior_duration > self.idle_behavior_delay_s
             and self._idle_behavior_ready()
             and self.deps.movement_manager.is_idle()
         ):
@@ -131,6 +134,7 @@ class ConversationHandler(AsyncStreamHandler, ABC):
                 logger.warning("Idle tool skipped (connection closed?): %s", e)
                 return None
             self.last_idle_behavior_time = now
+            self.idle_behavior_delay_s = random.uniform(*self.IDLE_BEHAVIOR_DELAY_RANGE_S)
         handler_output = await wait_for_item(self.output_queue)
         return handler_output
 

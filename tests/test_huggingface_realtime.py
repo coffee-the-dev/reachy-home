@@ -450,7 +450,7 @@ async def test_emit_skips_idle_signal_while_response_active(monkeypatch: Any) ->
     movement_manager.is_idle.return_value = True
     deps = ToolDependencies(reachy_mini=MagicMock(), movement_manager=movement_manager)
     handler = HuggingFaceRealtimeHandler(deps)
-    handler.last_activity_time = time.monotonic() - (handler.IDLE_BEHAVIOR_THRESHOLD_S + 10.0)
+    handler.last_activity_time = time.monotonic() - (handler.idle_behavior_delay_s + 10.0)
     handler._response_done_event.clear()
 
     send_idle_signal = AsyncMock()
@@ -1144,7 +1144,7 @@ async def test_emit_debounced_partial_skips_stale_snapshot() -> None:
 async def test_emit_runs_idle_behavior_when_due(monkeypatch: Any) -> None:
     """Emit runs the idle behavior once the idle thresholds are exceeded and the robot is idle."""
     handler = _plain_handler()
-    handler.last_activity_time = time.monotonic() - (handler.IDLE_BEHAVIOR_THRESHOLD_S + 10.0)
+    handler.last_activity_time = time.monotonic() - (handler.idle_behavior_delay_s + 10.0)
     handler.last_idle_behavior_time = handler.last_activity_time
     handler.deps.movement_manager.is_idle.return_value = True
     handler._response_done_event.set()
@@ -1163,7 +1163,7 @@ async def test_emit_runs_idle_behavior_when_due(monkeypatch: Any) -> None:
 async def test_emit_keeps_idle_timer_when_idle_behavior_fails(monkeypatch: Any) -> None:
     """A failing idle behavior returns None and does not advance the idle-behavior timer."""
     handler = _plain_handler()
-    handler.last_activity_time = time.monotonic() - (handler.IDLE_BEHAVIOR_THRESHOLD_S + 10.0)
+    handler.last_activity_time = time.monotonic() - (handler.idle_behavior_delay_s + 10.0)
     handler.last_idle_behavior_time = handler.last_activity_time
     handler.deps.movement_manager.is_idle.return_value = True
     handler._response_done_event.set()

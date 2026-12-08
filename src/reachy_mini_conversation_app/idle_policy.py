@@ -1,13 +1,6 @@
 """Local idle tool selection and dispatch.
 
-Default idle weights among active, registered tools:
-- IdleDoNothing: 60%
-- Dance: 16%
-- PlayEmotion: 16%
-- MoveHead: 8%
-
-Profiles or sessions can disable tools. When one or more idle tools are unavailable, selection is renormalized across the
-remaining active candidates.
+Idle plays one of reachy_alive's idle moves through `PlayIdleMove`, when the session offers that tool.
 """
 
 from __future__ import annotations
@@ -22,10 +15,7 @@ from collections.abc import Mapping, Callable, Iterable
 
 from reachy_mini_conversation_app.tools import core_tools
 from reachy_mini_conversation_app.streaming import AdditionalOutputs
-from reachy_mini_conversation_app.tools.dance import Dance
-from reachy_mini_conversation_app.tools.move_head import MoveHead
-from reachy_mini_conversation_app.tools.play_emotion import PlayEmotion
-from reachy_mini_conversation_app.tools.idle_do_nothing import IdleDoNothing
+from reachy_mini_conversation_app.tools.play_idle_move import PlayIdleMove
 from reachy_mini_conversation_app.tools.background_tool_manager import (
     BackgroundTool,
     ToolCallRoutine,
@@ -49,20 +39,7 @@ def _no_args() -> dict[str, Any]:
     return {}
 
 
-def _idle_do_nothing_args() -> dict[str, Any]:
-    return {"reason": "random idle policy selected stillness"}
-
-
-def _move_head_args() -> dict[str, Any]:
-    return {"direction": random.choice(tuple(MoveHead.DELTAS))}
-
-
-_IDLE_TOOL_CANDIDATES: Final[tuple[IdleToolCandidate, ...]] = (
-    IdleToolCandidate(IdleDoNothing, 0.60, _idle_do_nothing_args),
-    IdleToolCandidate(Dance, 0.16, _no_args),
-    IdleToolCandidate(PlayEmotion, 0.16, _no_args),
-    IdleToolCandidate(MoveHead, 0.08, _move_head_args),
-)
+_IDLE_TOOL_CANDIDATES: Final[tuple[IdleToolCandidate, ...]] = (IdleToolCandidate(PlayIdleMove, 1.0, _no_args),)
 
 
 def choose_idle_tool_call(

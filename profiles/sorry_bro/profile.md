@@ -8,6 +8,7 @@ default_tools = [
   "stop_emotion",
   "camera",
   "idle_do_nothing",
+  "play_idle_move",
   "move_head",
   "go_to_sleep",
   "remember",

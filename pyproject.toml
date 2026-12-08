@@ -83,6 +83,7 @@ where = ["src"]
 reachy_mini_conversation_app = [
   "static/**/*",
   ".env.example",
+  "idle_moves/sounds/**/*.wav",
 ]
 reachy_talk_data = [
   "profiles/**/*.md",

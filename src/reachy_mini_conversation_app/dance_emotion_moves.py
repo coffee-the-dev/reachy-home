@@ -25,6 +25,17 @@ _emotions_library: RecordedMoves | None = None
 _emotions_library_lock = threading.Lock()
 
 
+def load_public_recorded_moves(dataset: str) -> RecordedMoves:
+    """Load a public recorded-moves dataset, downloading it without a token when it is not cached."""
+    try:
+        snapshot_download(dataset, repo_type="dataset", local_files_only=True)
+    except LocalEntryNotFoundError:
+        # The dataset is public. RecordedMoves would download it with the stored token, which the Hub refuses
+        # once it has expired, and reachy-mini before 1.12 cannot be told to send none.
+        snapshot_download(dataset, repo_type="dataset", token=False)
+    return RecordedMoves(dataset)
+
+
 def emotions_library() -> RecordedMoves:
     """Return the recorded emotions, downloaded and loaded once and shared by play_emotion and gestures.
 
@@ -34,13 +45,7 @@ def emotions_library() -> RecordedMoves:
     global _emotions_library
     with _emotions_library_lock:
         if _emotions_library is None:
-            try:
-                snapshot_download(EMOTIONS_DATASET, repo_type="dataset", local_files_only=True)
-            except LocalEntryNotFoundError:
-                # The dataset is public. RecordedMoves would download it with the stored token, which the Hub refuses
-                # once it has expired, and reachy-mini before 1.12 cannot be told to send none.
-                snapshot_download(EMOTIONS_DATASET, repo_type="dataset", token=False)
-            _emotions_library = RecordedMoves(EMOTIONS_DATASET)
+            _emotions_library = load_public_recorded_moves(EMOTIONS_DATASET)
         return _emotions_library
 
 
