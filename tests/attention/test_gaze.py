@@ -6,6 +6,7 @@ from reachy_home.attention.gaze import (
     BODY_SPEED_DEG_S,
     HEAD_SPEED_DEG_S,
     MAX_BODY_YAW_RAD,
+    MAX_GAZE_YAW_RAD,
     BODY_ACCEL_DEG_S2,
     HEAD_ACCEL_DEG_S2,
     MAX_HEAD_RELATIVE_YAW_RAD,
@@ -44,11 +45,13 @@ def test_a_far_turn_brings_the_body_along_without_overstretching_the_neck() -> N
 
 
 def test_a_target_out_of_reach_stops_at_the_limits() -> None:
-    """Behind the robot: the body stops at its limit and the head looks as far as it can from there."""
-    *_, (yaw, _, body) = follow(Gaze(math.radians(-250.0), 0.0), 8.0)
+    """Behind the robot: the body stops at its limit and the gaze stops short of ±180°, where it would flip sides."""
+    poses = follow(Gaze(math.radians(-250.0), 0.0), 8.0)
 
+    assert all(abs(yaw) <= MAX_GAZE_YAW_RAD + 1e-9 for yaw, _, _ in poses)
+    *_, (yaw, _, body) = poses
     assert body == pytest.approx(-MAX_BODY_YAW_RAD, abs=1e-2)
-    assert yaw == pytest.approx(-MAX_BODY_YAW_RAD - MAX_HEAD_RELATIVE_YAW_RAD, abs=1e-2)
+    assert yaw == pytest.approx(-MAX_GAZE_YAW_RAD, abs=1e-2)
 
 
 @pytest.mark.parametrize("turn_deg", [30.0, 120.0, -140.0])

@@ -15,6 +15,9 @@ from reachy_mini.utils import create_head_pose
 MAX_BODY_YAW_RAD = math.radians(150.0)
 MAX_HEAD_RELATIVE_YAW_RAD = math.radians(55.0)
 MAX_PITCH_RAD = math.radians(30.0)
+# A head pose is a rotation: a gaze past ±180° reads as the other side, and the daemon swings the body round the long
+# way to keep the neck in range. Stop short of it, with room left for a move's own head yaw on top.
+MAX_GAZE_YAW_RAD = math.radians(150.0)
 # The body starts following once the head is turned this far from it, then keeps following until it settles.
 BODY_DEADBAND_RAD = math.radians(20.0)
 BODY_SETTLED_RAD = math.radians(1.0)
@@ -73,8 +76,7 @@ class GazeFollower:
     def step(self, target: Gaze | None, dt: float) -> tuple[float, float, float]:
         """Advance ``dt`` seconds toward ``target``; return (gaze yaw, gaze pitch, body yaw) in radians."""
         target = target or Gaze(0.0, 0.0)
-        reach = MAX_BODY_YAW_RAD + MAX_HEAD_RELATIVE_YAW_RAD
-        target_yaw = float(np.clip(target.yaw, -reach, reach))
+        target_yaw = float(np.clip(target.yaw, -MAX_GAZE_YAW_RAD, MAX_GAZE_YAW_RAD))
         following = abs(self._body_target - self._body.position) > BODY_SETTLED_RAD
         if following or abs(target_yaw - self._body_target) > BODY_DEADBAND_RAD:
             self._body_target = float(np.clip(target_yaw, -MAX_BODY_YAW_RAD, MAX_BODY_YAW_RAD))

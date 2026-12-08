@@ -254,7 +254,7 @@ Use the maintained [weather](https://huggingface.co/spaces/pollen-robotics/reach
 
 ## Attention
 
-Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°) and eases into that limit rather than stopping against it.
+Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°) and eases into that limit rather than stopping against it. The gaze itself stops at 150° each way, well short of straight behind: a head pose past 180° reads as the other side, and the daemon would swing the body round the long way to keep the neck in range.
 
 Motion is limited so a turn can neither jolt the robot nor tip it: the body turns at most 45°/s and accelerates at most 90°/s², the head 100°/s and 400°/s², the pitch 60°/s and 300°/s², and every turn brakes in time to stop on its target without overshooting (`attention/gaze.py`). As a last resort a thrash guard watches the body: more than 270° of travel within 6 s (a full scan covers about 120°) holds the gaze still for 5 s, ignoring everything seen and heard, and logs a `guard` event.
 
