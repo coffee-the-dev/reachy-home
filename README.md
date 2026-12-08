@@ -28,6 +28,7 @@ Home companion app for the Reachy Mini robot, forked from Pollen's [conversation
 - [LLM tools](#llm-tools-exposed-to-the-assistant)
 - [Creating and adding tools](#creating-and-adding-tools)
 - [Attention](#attention)
+- [People](#people)
 - [Advanced features](#advanced-features)
 - [Contributing](#contributing)
 - [License](#license)
@@ -39,6 +40,7 @@ Home companion app for the Reachy Mini robot, forked from Pollen's [conversation
 - Layered motion system queues primary moves (dances, emotions, goto poses, breathing) while blending speech-reactive wobble.
 - Idle life from [reachy_alive](https://huggingface.co/spaces/HTurlet15/reachy_alive) (Apache-2.0): reachy_alive's breathing, and after every 25–60 s of quiet a yawn, stretch, sneeze, hiccups or a recorded mood, with their sounds (`play_idle_move`). The recorded moves come from the public [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and Pollen emotions datasets, downloaded on first use.
 - Attention: the robot turns toward whoever is talking (or a sudden noise), follows people the camera sees with its head and body (and keeps turning the way they left the frame), and pans the room when nobody has been around for a while. See [Attention](#attention).
+- People: the robot knows who is speaking (by voice) and who is in view (by face), tells the conversation, and keeps memories per person. The recognition models run on a separate server, not on the robot. See [People](#people).
 - Async tools integrate motion, camera capture, and MCP Tool Spaces. The optional web UI (`--ui`) manages conversations, personalities, tools, and settings, and its Talk view can show the live transcript. The backend's per-turn latencies appear there when **Settings → Developer options → Show response latencies** is on; the choice is saved across launches.
 
 ## Architecture
@@ -116,6 +118,7 @@ Copy `.env.example` to `.env` when you want to point Hugging Face at your own lo
 | `REACHY_MINI_APP_TIMEOUT_MINUTES` | Minutes of inactivity before Reachy goes to sleep and the app stops. Defaults to `1440` (one day); set to `0` to disable. |
 | `REACHY_MINI_INSTANCE_PATH` | Directory for this instance's data: long-term memory, user personalities and settings. Defaults to `reachy_home` beside the daemon's own config (`~/.config/reachy_mini` on Linux). On first start it copies the data from `conversation_app`, the folder Pollen's conversation app uses (and this app shared before), or else from inside the installed package where older versions wrote it; the original is left as it was. |
 | `REACHY_MINI_MEMORY_ENABLED` | Long-term memory. When `false`, remembered facts stay on disk but are not injected into the prompt, and the `remember` / `forget` tools decline. Defaults to `true`. |
+| `IDENTITY_URL` | Base URL of the voice (speaker-id) and face recognition services used by [People](#people). Defaults to `https://gateway.example.com`, which needs no key. |
 | `REACHY_MINI_CAMERA_ENABLED` | Camera tool. `--no-camera` forces it off regardless. Defaults to `true`. |
 
 These variables are the starting value. What you change through the settings UI
@@ -221,7 +224,7 @@ Every bundled profile enables `head_tracking` by default; users can still disabl
 | `head_tracking` | Start or stop following the user (Settings → Attention keeps the saved choice; this lasts until restart). | Core install only. Needs the camera and the detect service (see [Attention](#attention)). |
 | `go_to_sleep` | Run Reachy's sleep movement and stop the current app after an explicit user request. | Core install only. |
 | `sweep_look` | Sweep Reachy's head left, right, and back to center. | Shared tool, enabled by default in the default profile. |
-| `remember` | Save one short, stable fact about the user for future sessions. | Core install only. Stored in the app instance data directory. |
+| `remember` | Save one short, stable fact about the user for future sessions; tagged with the person speaking when their voice is recognised, or the optional `person`. | Core install only. Stored in the app instance data directory. |
 | `forget` | Remove a saved memory fact by matching a short query. | Core install only. |
 | `volume_control` | Read or change Reachy's speaker or microphone volume. | Core install only. Uses the daemon REST API. |
 | `robot_status` | Read one status topic: `name`, `software` (version, update available), `wifi` (IP address, network), `account` (Hugging Face sign-in), `imu` (which way the head is tilted, motion, temperature), `apps` (installed apps). | Core install only. Uses the daemon REST API. The update check and the Wi-Fi network details are wireless-version only; the IP address is reported on any robot. |
@@ -285,6 +288,16 @@ All settings live in **Settings → Attention** (`attention.get` / `attention.se
 | `idle_scan_after_s` | `60` | Quiet time before the scan starts. |
 | `idle_scan_range_deg` | `110` | Pan range each side, up to 150. |
 | `idle_scan_speed_deg_s` | `20` | Pan speed. |
+
+## People
+
+The robot recognises who is talking and who it is looking at. The heavy models run on a separate server (one service for voices, one for faces), so the robot only uploads short clips and frames; recognition is off the conversation's path and a service that is down never interrupts it (the People page shows which one is unreachable). Both are reached through `IDENTITY_URL`.
+
+- **Voice.** Each utterance the conversation hears (from the speech start, with 0.3 s before it, to the stop; at least 1 s of speech, at most 10 s kept, and never while the robot is speaking) is sent as WAV to `POST /v1/speakers/identify`. The current speaker (name, score, time) is kept, and a `people.speaker` notification goes out over `/rpc` whenever it changes.
+- **Face.** The detect stream is opened with `identify=1`, so each person detection carries the best gallery match (`name`, `name_score` in `attention.debug`). The person attention follows is named when recognised.
+- **Telling the model.** A system message, without prompting a reply: "The person speaking now is Alex." when a voice is recognised, and "Alex is in front of you." when the person followed is recognised, each when the name changes or 5 minutes after it was last said. Unknown people are never announced.
+- **Memory per person.** Facts saved with `remember` are tagged `person` with the speaker recognised in the last 5 minutes (or the `person` argument). The session instructions list general facts first, then an "About <name>:" section per person. `memory.v1.json` files without `person` load as general facts.
+- **Enrolment** (`people.*` over `/rpc`, the People page): `people.list` (everyone known by voice, face or memories, the current speaker and each service's health), `people.add_voice_sample` (records 3–15 s, default 8, from the robot's microphone, which the conversation does not hear meanwhile), `people.add_face_sample` (enrols the largest face in the camera's current frame) and `people.delete` (voice and face, not memories). Add several voice samples and a face sample from different angles for the best match.
 
 ## Advanced features
 

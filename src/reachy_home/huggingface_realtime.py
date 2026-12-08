@@ -7,6 +7,7 @@ import random
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, Final, Tuple, Optional
+from functools import partial
 from collections import deque
 from collections.abc import Callable
 
@@ -687,19 +688,22 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
 
     # ── NFC / RFID event injection methods ───────────────────────────────────
 
-    async def _inject_system_event(self, text: str, response: dict[str, Any] | None = None) -> None:
-        """Tell the model about an NFC event and ask it to respond."""
+    async def _inject_system_event(
+        self, text: str, response: dict[str, Any] | None = None, *, respond: bool = True
+    ) -> None:
+        """Tell the model about an event and ask it to respond; with ``respond=False``, only note it as context."""
         if not self.connection:
-            logger.debug("NFC event skipped, no active connection: %s", text)
+            logger.debug("System event skipped, no active connection: %s", text)
             return
-        await self.connection.conversation.item.create(
-            item={
-                "type": "message",
-                "role": "user",
-                "content": [{"type": "input_text", "text": text}],
-            },
-        )
-        await self._safe_response_create(response=response or {})
+        if respond:
+            await self.connection.conversation.item.create(
+                item={"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+            )
+            await self._safe_response_create(response=response or {})
+        else:
+            await self.connection.conversation.item.create(
+                item={"type": "message", "role": "system", "content": [{"type": "input_text", "text": text}]},
+            )
 
     async def inject_blank_nfc_tag(self) -> None:
         """Notify the LLM that a blank NFC tag has been detected."""
@@ -868,6 +872,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
 
     async def start_up(self) -> None:
         """Start the handler with minimal retries on unexpected websocket closure."""
+        if self.deps.people is not None:
+            self.deps.people.bind(partial(self._inject_system_event, respond=False))
         if config.LOCAL_VAD_ENABLED:
             try:
                 self._local_vad = await asyncio.to_thread(SileroVAD)
@@ -1585,6 +1591,12 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         # Cast if needed
         audio_frame = audio_to_int16(audio_frame)
 
+        people = self.deps.people
+        if people is not None and people.recording:
+            # Someone is enrolling their voice: the conversation must not hear it.
+            people.record(sample_rate, audio_frame)
+            return
+
         connection = self.connection
         if connection:
             # Send to the realtime input buffer (guard against races during reconnect).
@@ -1632,6 +1644,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 self._local_speech_timeout = asyncio.get_running_loop().call_later(
                     0.5, lambda: self._set_listening(local=False)
                 )
+
+        if people is not None:
+            people.hear(sample_rate, audio_frame, self._movement_listening, self.deps.movement_manager.is_speaking())
 
     async def shutdown(self) -> None:
         """Shutdown the handler."""

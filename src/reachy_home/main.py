@@ -165,6 +165,8 @@ def run(
 
     from reachy_home.console import LocalStream
     from reachy_home.rfid_routes import accessory_personality_on_reader
+    from reachy_home.people.client import IdentityClient
+    from reachy_home.people.service import People
     from reachy_home.tools.core_tools import ToolDependencies
     from reachy_home.attention.controller import AttentionController
     from reachy_home.conversation_handler import ConversationHandler
@@ -198,6 +200,9 @@ def run(
     movement_manager = MovementManager(current_robot=robot)
     attention = AttentionController(robot, movement_manager, AttentionSettings.from_stored(stored_settings.attention))
 
+    people = People(robot, IdentityClient(config.IDENTITY_URL), instance_path)
+    attention.on_face = people.see
+
     deps = ToolDependencies(
         reachy_mini=robot,
         movement_manager=movement_manager,
@@ -205,6 +210,7 @@ def run(
         # --no-camera is a hard off; otherwise the persisted vision.* switch decides.
         camera_enabled=not args.no_camera and config.CAMERA_ENABLED,
         attention=attention,
+        people=people,
     )
 
     def build_handler() -> ConversationHandler:

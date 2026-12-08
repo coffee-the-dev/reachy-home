@@ -164,6 +164,14 @@ export const saveAttention = (settings) => rpcCall("attention.set", settings);
 /** Live attention state for the diagnostics page: mode, gaze, people, sound and recent events. */
 export const getAttentionDebug = () => rpcCall("attention.debug");
 
+export const listPeople = () => rpcCall("people.list");
+// The backend records from the robot's mic for `seconds`, then enrols it; allow for the upload and embedding.
+export const addVoiceSample = (name, seconds) =>
+  rpcCall("people.add_voice_sample", { name, seconds }, { timeoutMs: (seconds + 30) * 1000 });
+export const addFaceSample = (name) =>
+  rpcCall("people.add_face_sample", { name }, { timeoutMs: TOOL_SPACE_TIMEOUT_MS });
+export const deletePerson = (name) => rpcCall("people.delete", { name });
+
 export const listToolSpaces = () => rpcCall("tool_spaces.list");
 /** options, for a custom MCP server only: alias, token, allow_insecure_http. */
 export const addToolSpace = (slug, options = {}) =>

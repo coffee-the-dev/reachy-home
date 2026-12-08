@@ -44,6 +44,7 @@ from reachy_home.prompts import get_session_voice, get_session_language, get_ses
 from reachy_home.streaming import AdditionalOutputs, audio_to_float32
 from reachy_home.rfid_routes import RfidController, register_rfid_methods
 from reachy_home.memory_routes import register_memory_methods
+from reachy_home.people_routes import register_people_methods
 from reachy_home.profile_store import canonical_profile_name
 from reachy_home.vision_routes import register_vision_methods
 from reachy_home.profile_voices import write_profile_voice_override
@@ -900,6 +901,11 @@ class LocalStream:
                     logger.exception(
                         "Failed to register attention methods; the attention settings will be unavailable"
                     )
+            if self._tool_deps.people is not None:
+                try:
+                    register_people_methods(rpc, self._tool_deps.people)
+                except Exception:
+                    logger.exception("Failed to register people methods; the People page will be unavailable")
 
         try:
             self._init_rfid_controller(rpc)

@@ -30,6 +30,13 @@ class Remember(Tool):
                     '"Has a dog named Mochi" or "Prefers replies in French". One fact per call.'
                 ),
             },
+            "person": {
+                "type": "string",
+                "description": (
+                    "Name of the person the fact is about. Leave out to use whoever is identified as speaking "
+                    "(a fact about someone not identified is kept as a general one)."
+                ),
+            },
         },
         "required": ["fact"],
     }
@@ -44,9 +51,12 @@ class Remember(Tool):
             logger.warning("remember: empty fact")
             return {"error": "fact must be a non-empty string"}
 
-        stored = add_memory_fact(deps.instance_path, fact)
+        person = kwargs.get("person")
+        if not isinstance(person, str) or not person.strip():
+            person = deps.people.speaker_name() if deps.people is not None else None
+        stored = add_memory_fact(deps.instance_path, fact, person.strip() if person else None)
         if stored is None:
             return {"error": "fact was empty or invalid; nothing was saved"}
 
-        logger.info("Tool call: remember fact=%s", stored.text[:120])
-        return {"saved": stored.text, "memory_id": stored.id}
+        logger.info("Tool call: remember fact=%s person=%s", stored.text[:120], stored.person)
+        return {"saved": stored.text, "memory_id": stored.id, "person": stored.person}

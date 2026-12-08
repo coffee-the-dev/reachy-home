@@ -33,6 +33,9 @@ class Person:
     track_id: int | None
     # Horizontal position in the frame, -1 at its right edge to 1 at its left edge (yaw-like: left positive).
     frame_x: float
+    # Who the detect service recognised by face, and how well; None when it did not.
+    name: str | None = None
+    name_score: float | None = None
 
 
 def _angle_gap(a: float, b: float) -> float:
@@ -100,6 +103,11 @@ class Focus:
         elif self.mode == "rest" and not settings.idle_scan_enabled and quiet_for > RETURN_HOME_S:
             self._target = Gaze(0.0, 0.0)
         return self._target
+
+    @property
+    def following(self) -> Person | None:
+        """The person being followed as of the last frame, if any."""
+        return self._person if self.mode == "tracking" else None
 
     def hold(self, now: float, seconds: float, at: Gaze) -> None:
         """Keep the gaze still at ``at`` for ``seconds``, ignoring everything seen and heard."""

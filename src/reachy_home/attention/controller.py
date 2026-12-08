@@ -7,6 +7,7 @@ import threading
 from typing import Any
 from collections import deque
 from dataclasses import replace
+from collections.abc import Callable
 
 import numpy as np
 
@@ -46,6 +47,9 @@ _HOME_RAD = math.radians(2.0)
 
 class AttentionController:
     """Turn toward sounds, follow people and pan when idle, as the current settings allow."""
+
+    # Called with the name of the person followed, every tick that they are recognised; from the attention thread.
+    on_face: Callable[[str], None] | None = None
 
     def __init__(self, robot: ReachyMini, movement_manager: Any, settings: AttentionSettings) -> None:
         """Drive ``movement_manager``'s gaze from ``robot``'s camera and mic array."""
@@ -217,6 +221,9 @@ class AttentionController:
                 logger.exception("Attention update failed; looking straight ahead")
                 gaze = None
             self._movement_manager.set_gaze(gaze)
+            followed = self._focus.following
+            if followed is not None and followed.name is not None and self.on_face is not None:
+                self.on_face(followed.name)
 
             now_on = (self._focus.mode, self._focus.snapshot(now)["track_id"])
             if now_on != focus_on:
@@ -307,6 +314,8 @@ def _describe_sighting(sight: Sighting, settings: AttentionSettings) -> dict[str
         "box": sight.box,
         "aim": sight.aim,
         "from_face": sight.from_face,
+        "name": sight.person.name,
+        "name_score": sight.person.name_score,
         "yaw_deg": math.degrees(sight.person.yaw),
         "pitch_deg": math.degrees(sight.person.pitch),
     }

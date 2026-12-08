@@ -66,6 +66,8 @@ function rows(list, entries) {
 const deg = (value) => (value == null ? "-" : `${value >= 0 ? "+" : ""}${value.toFixed(0)}°`);
 const secs = (value) => (value == null ? "-" : `${value.toFixed(1)} s`);
 const onOff = (value) => (value ? "on" : "off");
+// "#3 Alex" for a tracked person the face gallery recognised; "" when there is neither.
+const tag = (person) => [person.track_id != null && `#${person.track_id}`, person.name].filter(Boolean).join(" ");
 
 function buildModePanel() {
   const dot = h("span", { class: "attention-mode__dot" });
@@ -153,8 +155,8 @@ function buildRadarPanel() {
         const [x, y] = at(person.yaw_deg, r * 0.72);
         const used = person.used;
         parts.push(svg("circle", { cx: x, cy: y, r: person.track_id === focus.track_id ? 8 : 6, fill: used ? "var(--success)" : "var(--text-muted)" }));
-        if (person.track_id != null) {
-          parts.push(svg("text", { x: x + 10, y: y - 8, class: "attention-radar__label" }, `#${person.track_id}`));
+        if (tag(person)) {
+          parts.push(svg("text", { x: x + 10, y: y - 8, class: "attention-radar__label" }, tag(person)));
         }
       }
       parts.push(
@@ -198,7 +200,7 @@ function buildCameraPanel() {
       ctx.strokeStyle = color;
       ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
       ctx.fillStyle = color;
-      const text = `${person.track_id != null ? `#${person.track_id} ` : ""}${person.confidence.toFixed(2)}`;
+      const text = `${tag(person) ? `${tag(person)} ` : ""}${person.confidence.toFixed(2)}`;
       ctx.fillText(text, x1 + 4 / scale, y1 + 15 / scale);
       const [u, v] = person.aim;
       ctx.beginPath();
@@ -235,7 +237,7 @@ function buildCameraPanel() {
         h("thead", {}, h("tr", {}, ...["Track", "Confidence", "Yaw", "Pitch", "Aim"].map((name) => h("th", {}, name)))),
         h("tbody", {}, ...(detector.people.length
           ? detector.people.map((person) => h("tr", { class: person.used ? null : "is-ignored" },
-            h("td", {}, person.track_id != null ? `#${person.track_id}` : "-"),
+            h("td", {}, tag(person) ? `${tag(person)}${person.name && person.name_score != null ? ` (${person.name_score.toFixed(2)})` : ""}` : "-"),
             h("td", {}, `${person.confidence.toFixed(2)}${person.used ? "" : " (ignored)"}`),
             h("td", {}, deg(person.yaw_deg)),
             h("td", {}, deg(person.pitch_deg)),

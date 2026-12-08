@@ -45,6 +45,7 @@ class ToolDependencies:
     motion_duration_s: float = 1.0
     go_to_sleep: Callable[[], dict[str, Any]] | None = None
     attention: Any | None = None  # AttentionController from attention/controller.py
+    people: Any | None = None  # People from people/service.py
     # NFC accessory reader (injected at runtime by console.py)
     nfc_client: Any | None = None  # NfcDaemonClient
     blank_tag_present: bool = False  # True while a blank NFC tag is on the reader

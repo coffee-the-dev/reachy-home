@@ -15,6 +15,7 @@ import { mountSettingsView } from "./views/settings.js";
 import { mountToolsView } from "./views/tools.js";
 import { mountAccessoryView } from "./views/accessory.js";
 import { mountAttentionView } from "./views/attention.js";
+import { mountPeopleView } from "./views/people.js";
 
 const SETTINGS_RETURN_KEY = "settings-return-route";
 
@@ -65,6 +66,7 @@ function boot() {
       [ROUTES.TOOLS]: (ctx) => mountToolsView(ctx),
       [ROUTES.ACCESSORY]: (ctx) => mountAccessoryView(ctx),
       [ROUTES.ATTENTION]: (ctx) => mountAttentionView(ctx),
+      [ROUTES.PEOPLE]: (ctx) => mountPeopleView(ctx),
     },
     { fallback: ROUTES.TALK, outlet, onRouteChange: syncHeaderForRoute }
   );
@@ -73,6 +75,7 @@ function boot() {
   let settingsReturn = readSettingsReturn();
   const tools = $('[data-action="open-tools"]');
   const attention = $('[data-action="open-attention"]');
+  const people = $('[data-action="open-people"]');
   if (tools) {
     tools.addEventListener("click", (event) => {
       event.preventDefault();
@@ -140,6 +143,12 @@ function boot() {
       attention.classList.toggle("is-active", onAttention);
       if (onAttention) attention.setAttribute("aria-current", "page");
       else attention.removeAttribute("aria-current");
+    }
+    if (people) {
+      const onPeople = routeName === ROUTES.PEOPLE;
+      people.classList.toggle("is-active", onPeople);
+      if (onPeople) people.setAttribute("aria-current", "page");
+      else people.removeAttribute("aria-current");
     }
     if (gear) {
       const onSettings = routeName === ROUTES.SETTINGS;

@@ -103,3 +103,67 @@ def test_prompt_includes_memory_fragment(tmp_path: Path, monkeypatch: pytest.Mon
     assert instructions.startswith("Things you remember about the user")
     assert "- Prefers concise answers" in instructions
     assert "## IDENTITY" in instructions
+
+
+def test_facts_without_a_person_still_load_and_stay_general(tmp_path: Path) -> None:
+    """A memory file from before per-person memory loads with every fact general, and is written back unchanged."""
+    path = memory_path_for_instance(tmp_path)
+    path.write_text(json.dumps({"version": 1, "facts": [{"id": "m_1", "text": "Likes jazz", "createdAt": 1000}]}))
+
+    (fact,) = list_memory_facts(tmp_path)
+    add_memory_fact(tmp_path, "Has a dog")
+
+    assert fact.person is None
+    assert "person" not in json.loads(path.read_text())["facts"][1]
+
+
+@pytest.mark.asyncio
+async def test_remember_tags_the_fact_with_the_identified_speaker_or_the_named_person(tmp_path: Path) -> None:
+    """The speaker is the default owner of a fact, an explicit person wins, and nobody known leaves it general."""
+    people = MagicMock()
+    people.speaker_name.return_value = "Alex"
+    deps = ToolDependencies(
+        reachy_mini=MagicMock(), movement_manager=MagicMock(), instance_path=tmp_path, people=people
+    )
+
+    by_speaker = await Remember()(deps, fact="Likes jazz")
+    explicit = await Remember()(deps, fact="Is allergic to nuts", person="Bea")
+    people.speaker_name.return_value = None
+    unknown = await Remember()(deps, fact="Lives in Lyon")
+
+    assert [by_speaker["person"], explicit["person"], unknown["person"]] == ["Alex", "Bea", None]
+    assert {fact.text: fact.person for fact in list_memory_facts(tmp_path)} == {
+        "Likes jazz": "Alex",
+        "Is allergic to nuts": "Bea",
+        "Lives in Lyon": None,
+    }
+
+
+def test_the_same_sentence_about_two_people_is_two_facts(tmp_path: Path) -> None:
+    """Deduplication is per person: Bea liking jazz does not swallow Alex liking jazz."""
+    alex = add_memory_fact(tmp_path, "Likes jazz", person="Alex")
+    bea = add_memory_fact(tmp_path, "likes jazz", person="Bea")
+    again = add_memory_fact(tmp_path, "Likes jazz", person="Alex")
+
+    assert alex is not None and bea is not None and alex.id != bea.id
+    assert again == alex
+
+
+def test_prompt_lists_general_facts_then_a_section_per_person(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model sees which facts are about whom."""
+    monkeypatch.setattr(config, "MEMORY_ENABLED", True)
+    add_memory_fact(tmp_path, "The house is blue")
+    add_memory_fact(tmp_path, "Likes jazz", person="Bea")
+    add_memory_fact(tmp_path, "Plays chess", person="Alex")
+    add_memory_fact(tmp_path, "Has a dog", person="Bea")
+
+    prompt = format_memory_for_prompt(tmp_path)
+
+    assert prompt.splitlines()[2:] == [
+        "- The house is blue",
+        "About Alex:",
+        "- Plays chess",
+        "About Bea:",
+        "- Has a dog",
+        "- Likes jazz",
+    ]

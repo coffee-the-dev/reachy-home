@@ -1960,3 +1960,56 @@ async def test_refresh_tools_pushes_the_current_tool_list_to_the_live_session(mo
     session = handler.connection.session.update.await_args.kwargs["session"]
     assert [tool["name"] for tool in session["tools"]] == ["create_accessory_personality"]
     assert "instructions" not in session
+
+
+@pytest.mark.asyncio
+async def test_receive_hands_the_people_service_each_frame_with_the_listening_and_speaking_state() -> None:
+    """Voice identification sees every conversation frame, with whether speech is detected and the robot talks."""
+    people = MagicMock(recording=False)
+    movement_manager = MagicMock()
+    movement_manager.is_speaking.return_value = False
+    handler = HuggingFaceRealtimeHandler(
+        ToolDependencies(reachy_mini=MagicMock(), movement_manager=movement_manager, people=people)
+    )
+    handler.connection = AsyncMock()
+    handler._set_listening(server=True)
+    frame = np.zeros(512, dtype=np.int16)
+
+    await handler.receive((16000, frame))
+
+    people.hear.assert_called_once_with(16000, frame, True, False)
+    handler.connection.input_audio_buffer.append.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_receive_keeps_the_conversation_from_hearing_a_voice_enrolment() -> None:
+    """While a voice sample is recorded, the audio goes to the recording and nothing reaches the model or the VAD."""
+    people = MagicMock(recording=True)
+    handler = HuggingFaceRealtimeHandler(
+        ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock(), people=people)
+    )
+    handler.connection = AsyncMock()
+    handler._local_vad = MagicMock()
+    frame = np.zeros(512, dtype=np.int16)
+
+    await handler.receive((16000, frame))
+
+    people.record.assert_called_once_with(16000, frame)
+    people.hear.assert_not_called()
+    handler.connection.input_audio_buffer.append.assert_not_awaited()
+    handler._local_vad.process.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_context_events_are_system_items_that_do_not_trigger_a_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Announcing who speaks informs the model without making it answer."""
+    handler = _plain_handler()
+    handler.connection = AsyncMock()
+    monkeypatch.setattr(handler, "_safe_response_create", AsyncMock())
+
+    await handler._inject_system_event("The person speaking now is Alex.", respond=False)
+
+    item = handler.connection.conversation.item.create.await_args.kwargs["item"]
+    assert item["role"] == "system"
+    assert item["content"] == [{"type": "input_text", "text": "The person speaking now is Alex."}]
+    handler._safe_response_create.assert_not_awaited()

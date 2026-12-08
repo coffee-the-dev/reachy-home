@@ -75,7 +75,15 @@ def sightings_in(
         else:
             u, v = (box["x1"] + box["x2"]) / 2, box["y1"] + _HEAD_IN_BOX * (box["y2"] - box["y1"])
         yaw, pitch = pixel_direction(u, v, K, D, head_pose)
-        person = Person(yaw, pitch + LOOK_BELOW_RAD, detection.get("track_id"), 1.0 - 2.0 * u / width)
+        identity = detection.get("identity") or {}
+        person = Person(
+            yaw,
+            pitch + LOOK_BELOW_RAD,
+            detection.get("track_id"),
+            1.0 - 2.0 * u / width,
+            identity.get("name"),
+            identity.get("score"),
+        )
         sightings.append(Sighting(person, float(detection["confidence"]), box, (u, v), bool(face)))
     return sightings
 
@@ -151,7 +159,7 @@ class DetectionStream:
                 self._stop.wait(0.5)
                 continue
             self._restart.clear()
-            query = urlencode({"model": settings.detect_model, "classes": "person"})
+            query = urlencode({"model": settings.detect_model, "classes": "person", "identify": 1})
             try:
                 with connect(f"{settings.detect_url}?{query}", open_timeout=5.0, max_size=2**20) as socket:
                     logger.info("Connected to the detect service at %s", settings.detect_url)

@@ -8,10 +8,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import reachy_home.attention.controller as controller_mod
+from reachy_home.attention.focus import Person
 from reachy_home.attention_routes import register_attention_methods
 from reachy_home.attention.settings import AttentionSettings
 from reachy_home.attention.controller import AttentionController
-from reachy_home.attention.perception import DetectionView
+from reachy_home.attention.perception import Sighting, DetectionView
 
 
 def _robot(doa: tuple[float, bool] | None) -> MagicMock:
@@ -119,6 +120,33 @@ def test_stopping_waits_for_the_gaze_to_come_home() -> None:
 
     movement.set_gaze.assert_called_with(None)
     assert next(poses, None) is None
+
+
+def test_the_followed_person_is_named_once_recognised_and_shown_in_the_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A recognised face reaches ``on_face`` and the debug people list; an unnamed one does not."""
+    monkeypatch.setattr(controller_mod, "DetectionStream", MagicMock())  # no detect service in tests
+    controller = AttentionController(_robot(None), _movement(), AttentionSettings(tracking_enabled=True))
+    named = []
+    controller.on_face = named.append
+    controller._detection.view = DetectionView(
+        b"",
+        640,
+        480,
+        [Sighting(Person(0.0, 0.0, 1, 0.0, "Alex", 0.7), 0.9, {}, (0.0, 0.0), True)],
+        time.monotonic(),
+    )
+
+    controller._receive_people([Person(0.0, 0.0, 1, 0.0)])
+    _run_until(controller, lambda state: state["mode"] == "tracking")
+    assert named == []
+
+    controller._receive_people([Person(0.0, 0.0, 1, 0.0, "Alex", 0.7)])
+    state = _run_until(controller, lambda _state: bool(named))
+
+    assert named[0] == "Alex"
+    assert (state["detector"]["people"][0]["name"], state["detector"]["people"][0]["name_score"]) == ("Alex", 0.7)
 
 
 def test_the_frame_endpoint_serves_the_last_detected_frame() -> None:

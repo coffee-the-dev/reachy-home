@@ -18,6 +18,18 @@ def person(yaw: float, track_id: int | None = 1, frame_x: float = 0.0) -> Person
     return Person(yaw=yaw, pitch=0.0, track_id=track_id, frame_x=frame_x)
 
 
+def test_following_is_the_person_tracked_only_while_tracking() -> None:
+    """The person followed, with their name, is available while tracking and gone once they are lost."""
+    focus = Focus(AttentionSettings(), now=0.0)
+    assert focus.following is None
+
+    focus.update(0.0, [Person(0.3, 0.0, 1, 0.0, "Alex", 0.7)], None, busy=False)
+    assert focus.following is not None and focus.following.name == "Alex"
+
+    focus.update(LOST_AFTER_S + 0.1, None, None, busy=False)
+    assert focus.following is None
+
+
 def test_keeps_following_the_same_person_when_someone_else_is_nearer() -> None:
     """The tracked person stays the target across frames, even with another person closer to the gaze."""
     focus = Focus(AttentionSettings(), now=0.0)

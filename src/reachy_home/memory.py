@@ -30,14 +30,18 @@ class MemoryFact:
     id: str
     text: str
     created_at: int
+    person: str | None = None
 
     def to_json(self) -> dict[str, object]:
-        """Return the persisted JSON shape used by the mobile app."""
-        return {
+        """Return the persisted JSON shape used by the mobile app; ``person`` is left out for general facts."""
+        payload: dict[str, object] = {
             "id": self.id,
             "text": self.text,
             "createdAt": self.created_at,
         }
+        if self.person is not None:
+            payload["person"] = self.person
+        return payload
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,7 @@ def _fact_from_json(value: object) -> MemoryFact | None:
     fact_id = value.get("id")
     text = value.get("text")
     created_at = value.get("createdAt")
+    person = value.get("person")
 
     if not isinstance(fact_id, str):
         return None
@@ -94,7 +99,12 @@ def _fact_from_json(value: object) -> MemoryFact | None:
     if not normalized:
         return None
 
-    return MemoryFact(id=fact_id, text=normalized, created_at=int(created_at))
+    return MemoryFact(
+        id=fact_id,
+        text=normalized,
+        created_at=int(created_at),
+        person=person.strip() or None if isinstance(person, str) else None,
+    )
 
 
 def _read_memory_file(path: Path) -> list[MemoryFact]:
@@ -150,8 +160,8 @@ def list_memory_facts(instance_path: str | Path | None = None) -> list[MemoryFac
         return list(_read_memory_file(memory_path_for_instance(instance_path)))
 
 
-def add_memory_fact(instance_path: str | Path | None, text: str) -> MemoryFact | None:
-    """Store one short fact, deduplicating exact case-insensitive matches."""
+def add_memory_fact(instance_path: str | Path | None, text: str, person: str | None = None) -> MemoryFact | None:
+    """Store one short fact, about ``person`` if given, deduplicating exact case-insensitive matches."""
     normalized = normalize_memory_text(text)
     if not normalized:
         return None
@@ -159,11 +169,13 @@ def add_memory_fact(instance_path: str | Path | None, text: str) -> MemoryFact |
     path = memory_path_for_instance(instance_path)
     with _STORE_LOCK:
         facts = _read_memory_file(path)
-        existing = next((fact for fact in facts if fact.text.lower() == normalized.lower()), None)
+        existing = next(
+            (fact for fact in facts if fact.text.lower() == normalized.lower() and fact.person == person), None
+        )
         if existing is not None:
             return existing
 
-        fact = MemoryFact(id=_make_id(), text=normalized, created_at=_now_ms())
+        fact = MemoryFact(id=_make_id(), text=normalized, created_at=_now_ms(), person=person)
         _write_memory_file(path, [fact, *facts][:MAX_FACTS])
         return fact
 
@@ -211,11 +223,9 @@ def format_memory_for_prompt(instance_path: str | Path | None = None) -> str:
     if not facts:
         return ""
 
-    bullets = "\n".join(f"- {fact.text}" for fact in facts)
-    return "\n".join(
-        [
-            "Things you remember about the user (use this context naturally,",
-            "do not recite the list verbatim):",
-            bullets,
-        ]
-    )
+    sections = ["Things you remember about the user (use this context naturally,", "do not recite the list verbatim):"]
+    sections += [f"- {fact.text}" for fact in facts if fact.person is None]
+    for person in sorted({fact.person for fact in facts if fact.person is not None}):
+        sections.append(f"About {person}:")
+        sections += [f"- {fact.text}" for fact in facts if fact.person == person]
+    return "\n".join(sections)

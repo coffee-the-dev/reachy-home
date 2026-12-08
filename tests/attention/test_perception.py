@@ -36,6 +36,17 @@ def test_a_person_left_of_center_is_to_the_left_and_seen_from_the_turned_head() 
     assert not seen.from_face
 
 
+def test_a_recognised_face_names_the_person_and_an_unrecognised_one_does_not() -> None:
+    """The detect service's identity rides along with each person; no identity, or no match, leaves the name empty."""
+    named = detection((0, 0, 10, 10), identity={"name": "Alex", "score": 0.71})
+    unmatched = detection((20, 0, 30, 10), identity={"name": None, "score": 0.2})
+    unknown = detection((40, 0, 50, 10))
+
+    seen = sightings_in(answer(named, unmatched, unknown), K, D, np.eye(4))
+
+    assert [(s.person.name, s.person.name_score) for s in seen] == [("Alex", 0.71), (None, 0.2), (None, None)]
+
+
 def test_the_face_keypoints_set_where_to_look() -> None:
     """With pose keypoints, the gaze aims at the face, a little below the eyes; low-confidence points are ignored."""
     nose, eye_left, eye_right = [320.0, 240.0, 0.9], [330.0, 240.0, 0.9], [310.0, 240.0, 0.9]
