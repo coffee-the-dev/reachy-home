@@ -142,6 +142,9 @@ export const deletePersonality = (name) => rpcCall("personalities.delete", { nam
 export const getConversationHistory = () => rpcCall("conversation.history");
 export const getMicState = () => rpcCall("conversation.mic", {});
 export const setMicMuted = (muted) => rpcCall("conversation.mic", { muted });
+/** Quiet mode holds every reply until someone says "Reachy, disable quiet mode"; changes arrive as quiet.changed. */
+export const getQuietMode = () => rpcCall("quiet.get");
+export const setQuietMode = (enabled) => rpcCall("quiet.set", { enabled });
 
 export const listVoices = () => rpcCall("voices.list");
 export const getCurrentVoice = () => rpcCall("voices.current");

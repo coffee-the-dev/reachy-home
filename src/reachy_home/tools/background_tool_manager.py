@@ -200,7 +200,8 @@ class BackgroundToolManager(BaseModel):
             background_tool.status = ToolState.COMPLETED
             logger.debug(f"Background tool completed: {background_tool.tool_name} (id={background_tool.id})")
 
-        outcome = background_tool.error if background_tool.error is not None else json.dumps(result, default=str)
+        shown = {**result, "b64_im": "[image]"} if "b64_im" in result else result
+        outcome = background_tool.error if background_tool.error is not None else json.dumps(shown, default=str)
         if len(outcome) > _ACTIVITY_TEXT_CHARS:
             outcome = outcome[:_ACTIVITY_TEXT_CHARS] + "…"
         activity.note(_activity_kind(background_tool.is_idle_tool_call), f"{background_tool.tool_name} → {outcome}")

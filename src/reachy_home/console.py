@@ -20,6 +20,7 @@ from reachy_mini import ReachyMini
 from reachy_mini.io.jsonrpc import JsonRpcError
 from reachy_mini.apps.jsonrpc_server import JsonRpcServer
 from reachy_mini.media.media_manager import MediaBackend
+from reachy_home.quiet import QuietMode
 from reachy_home.config import (
     HF_BACKEND,
     LOCKED_PROFILE,
@@ -49,6 +50,7 @@ from reachy_home.memory_routes import register_memory_methods
 from reachy_home.people_routes import register_people_methods
 from reachy_home.profile_store import canonical_profile_name
 from reachy_home.vision_routes import register_vision_methods
+from reachy_home.people.service import Speaker
 from reachy_home.profile_voices import write_profile_voice_override
 from reachy_home.settings_store import (
     AppSettings,
@@ -127,6 +129,8 @@ LEGACY_STARTUP_ENV_NAMES = (
 )
 BACKEND_RETRY_DELAY_SECONDS = 5.0
 CONVERSATION_HISTORY_LIMIT = 200  # events, about 100 exchanges
+# A voice identified this close to a final user transcript, before or after it, is taken to be who said it.
+SPEAKER_MATCH_S = 3.0
 PLAYBACK_LEAD_SECONDS = 0.1  # paced chunks reach the SDK this far ahead of their slot
 
 
@@ -182,6 +186,9 @@ class LocalStream:
         self._conversation_history: deque[dict[str, object]] = deque(maxlen=CONVERSATION_HISTORY_LIMIT)
         # Seeded from the wall clock so a restarted app's events sort after those an open page has seen.
         self._conversation_seq = itertools.count(int(time.time() * 1000))
+        # The identification last attached to a transcript, and the last user transcript still waiting for one.
+        self._attributed_at: float | None = None
+        self._unattributed: tuple[int, float] | None = None
         # Per-role throttle timestamps for conversation.level (orb audio meter).
         self._last_level_emit: dict[str, float] = {}
         # NFC accessory reader, started with the JSON-RPC surface. Set before
@@ -224,21 +231,45 @@ class LocalStream:
     def _dispatch_transcript(self, role: str, text: str, final: bool) -> None:
         """Push a conversation.transcript notification, recording final ones in the history."""
         params: dict[str, object] = {"role": role, "text": text, "final": final}
-        if final:
+        if not final:
+            if self._rpc is not None:
+                self._rpc.broadcast_threadsafe("conversation.transcript", params)
+            return
+        people = self._tool_deps.people if self._tool_deps is not None else None
+        if role != "user" or people is None:
             self._publish_conversation_event("conversation.transcript", params)
-        elif self._rpc is not None:
-            self._rpc.broadcast_threadsafe("conversation.transcript", params)
+            return
+        speaker, now = people.speaker, time.time()
+        if speaker.at is not None and speaker.at != self._attributed_at and now - speaker.at <= SPEAKER_MATCH_S:
+            self._attributed_at, self._unattributed = speaker.at, None
+            self._publish_conversation_event(
+                "conversation.transcript", {**params, "speaker": speaker.name, "speaker_score": speaker.score}
+            )
+        else:
+            self._unattributed = (self._publish_conversation_event("conversation.transcript", params), now)
+
+    def _on_voice_identified(self, speaker: Speaker) -> None:
+        """Name the user transcript still waiting for its speaker, if this identification is close enough to it."""
+        waiting = self._unattributed
+        if waiting is None or speaker.at is None or speaker.at - waiting[1] > SPEAKER_MATCH_S:
+            return
+        self._attributed_at, self._unattributed = speaker.at, None
+        self._publish_conversation_event(
+            "conversation.speaker",
+            {"transcript_seq": waiting[0], "speaker": speaker.name, "speaker_score": speaker.score},
+        )
 
     def _dispatch_latency(self, latency: dict[str, int | str | None]) -> None:
         """Push a conversation.latency notification and record it in the history."""
         self._publish_conversation_event("conversation.latency", latency)
 
-    def _publish_conversation_event(self, method: str, params: Mapping[str, object]) -> None:
-        """Record one event in this run's history, then push it with its sequence number."""
-        event_params = {**params, "seq": next(self._conversation_seq)}
-        self._conversation_history.append({"method": method, "params": event_params})
+    def _publish_conversation_event(self, method: str, params: Mapping[str, object]) -> int:
+        """Record one event in this run's history, then push it with its sequence number; return that number."""
+        seq = next(self._conversation_seq)
+        self._conversation_history.append({"method": method, "params": {**params, "seq": seq}})
         if self._rpc is not None:
-            self._rpc.broadcast_threadsafe(method, event_params)
+            self._rpc.broadcast_threadsafe(method, {**params, "seq": seq})
+        return seq
 
     # Audio level meter for the client orb. RMS is scaled into a visible 0..1
     # range and capped to ~15 Hz so it stays light on the DataChannel.
@@ -854,7 +885,14 @@ class LocalStream:
         rpc.register("gestures.set_level", _rpc_gestures_set_level)
         rpc.register("idle.set_weights", _rpc_idle_set_weights)
         rpc.register("activity.recent", lambda params: {"events": activity.recent()})
-        activity.listen(lambda event: rpc.broadcast_threadsafe("activity.event", event))
+
+        def _on_activity(event: dict[str, Any]) -> None:
+            rpc.broadcast_threadsafe("activity.event", event)
+            # Tool calls and quiet mode also read as part of the conversation.
+            if event["kind"] in ("tool", "quiet"):
+                self._publish_conversation_event("conversation.note", {"kind": event["kind"], "text": event["text"]})
+
+        activity.listen(_on_activity)
         rpc.mount(settings_app)
         self._rpc = rpc
 
@@ -939,8 +977,11 @@ class LocalStream:
             if self._tool_deps.people is not None:
                 try:
                     register_people_methods(rpc, self._tool_deps.people)
+                    self._tool_deps.people.on_identified = self._on_voice_identified
                 except Exception:
                     logger.exception("Failed to register people methods; the People page will be unavailable")
+            if self._tool_deps.quiet is not None:
+                self._register_quiet_methods(rpc, self._tool_deps.quiet)
 
         try:
             self._init_rfid_controller(rpc)
@@ -948,6 +989,23 @@ class LocalStream:
             logger.exception("Failed to start the NFC reader; accessory personalities will be unavailable")
 
         self._settings_initialized = True
+
+    def _register_quiet_methods(self, rpc: JsonRpcServer, quiet: QuietMode) -> None:
+        """Register quiet.get and quiet.set, and push quiet.changed on every change, whatever turned it."""
+
+        async def _set(params: dict[str, object]) -> dict[str, object]:
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise JsonRpcError("enabled must be true or false", reason="invalid_params", code=-32602)
+            quiet.set(enabled, "the page")
+            # Quiet from the page means now: cut the reply already playing too.
+            if enabled and self.handler._is_connected():
+                await self._run_on_stream_loop(self.handler.interrupt())
+            return {"enabled": quiet.enabled}
+
+        rpc.register("quiet.get", lambda _params: {"enabled": quiet.enabled})
+        rpc.register("quiet.set", _set)
+        quiet.listen(lambda enabled: rpc.broadcast_threadsafe("quiet.changed", {"enabled": enabled}))
 
     async def _run_handler_startup_loop(self) -> None:
         """Start the realtime handler and keep settings UI alive after backend failures."""

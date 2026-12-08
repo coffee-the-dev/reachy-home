@@ -97,6 +97,8 @@ class People:
         self._heard_ids = itertools.count(1)
         # Called with {"name", "score"} whenever the identified speaker changes; any thread.
         self.on_speaker: Callable[[dict[str, Any]], None] | None = None
+        # Called with the new Speaker after every identification, known voice or not; on the conversation loop.
+        self.on_identified: Callable[[Speaker], None] | None = None
         # Returns the camera's latest JPEG; main points it at attention's, which owns the camera's frames.
         self.latest_frame: Callable[[], bytes | None] = robot.media.get_frame_jpeg
 
@@ -208,6 +210,8 @@ class People:
         self._heard.append(Heard(next(self._heard_ids), self._clock(), name, score, wav))
         if changed and self.on_speaker is not None:
             self.on_speaker({"name": name, "score": score})
+        if self.on_identified is not None:
+            self.on_identified(self.speaker)
         if name is not None:
             # Someone talking is already in the conversation: no greeting on sight for a while.
             self._greeted[name] = self._clock()

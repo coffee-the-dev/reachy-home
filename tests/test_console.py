@@ -16,12 +16,14 @@ from fastapi.testclient import TestClient
 
 from reachy_mini.io.jsonrpc import JsonRpcError
 import reachy_home.console as console_mod
+from reachy_home.quiet import QuietMode
 from reachy_home.config import HF_AVAILABLE_VOICES, config
 from reachy_home.console import LocalStream
 from reachy_home.streaming import AdditionalOutputs
 from reachy_home.idle_moves import IDLE_MOVE_NAMES
 from reachy_home.rfid_routes import RfidController
 from reachy_home.activity_log import activity
+from reachy_home.people.service import Speaker
 from reachy_home.profile_voices import read_profile_voice_override
 from reachy_home.settings_store import read_settings
 from reachy_home.startup_settings import (
@@ -1904,3 +1906,47 @@ def test_the_live_page_reads_recent_activity_and_gets_new_events_pushed() -> Non
         activity.note("greet", "greeting Theo")
         pushed = ws.receive_json()
     assert pushed["method"] == "activity.event" and pushed["params"]["text"] == "greeting Theo"
+
+
+def _stream_with(app: FastAPI, **deps: Any) -> LocalStream:
+    handler = MagicMock()
+    handler._is_connected.return_value = False
+    tool_deps = ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock(), **deps)
+    stream = LocalStream(handler, _rpc_robot(), settings_app=app, tool_deps=tool_deps)
+    stream._init_settings_ui_if_needed()
+    return stream
+
+
+def test_user_lines_carry_the_voice_recognised_just_before_or_after_them() -> None:
+    """A fresh identification names the line; a line without one is named when its identification arrives."""
+    app = FastAPI()
+    people = MagicMock(speaker=Speaker("Oscar", 0.8, time.time()))
+    stream = _stream_with(app, people=people)
+
+    stream._dispatch_transcript("user", "Look at my coin", True)
+    stream._dispatch_transcript("user", "And this one", True)
+    people.on_identified(Speaker(None, 0.2, time.time()))
+
+    events = _rpc_call(app, "conversation.history")["result"]["events"]
+    first, second, named = (event["params"] for event in events)
+    assert (first["speaker"], first["speaker_score"]) == ("Oscar", 0.8)
+    assert "speaker" not in second
+    assert events[2]["method"] == "conversation.speaker"
+    assert (named["transcript_seq"], named["speaker"]) == (second["seq"], None)
+
+
+def test_tool_calls_and_quiet_mode_show_in_the_conversation() -> None:
+    """Tool calls and quiet mode changes are conversation notes; idle moves and other activity are not."""
+    app = FastAPI()
+    quiet = QuietMode(AsyncMock())
+    _stream_with(app, quiet=quiet)
+
+    activity.note("tool", 'camera {"question": "what is this?"}')
+    activity.note("idle", "play_idle_move {}")
+    assert _rpc_call(app, "quiet.set", {"enabled": True})["result"] == {"enabled": True}
+
+    events = _rpc_call(app, "conversation.history")["result"]["events"]
+    notes = [(e["params"]["kind"], e["params"]["text"]) for e in events if e["method"] == "conversation.note"]
+    assert notes == [("tool", 'camera {"question": "what is this?"}'), ("quiet", "quiet mode on (the page)")]
+    assert _rpc_call(app, "quiet.get")["result"] == {"enabled": True}
+    assert "error" in _rpc_call(app, "quiet.set", {"enabled": "yes"})

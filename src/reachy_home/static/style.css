@@ -1090,12 +1090,32 @@ button {
   display: none;
 }
 
+.talk-log__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
 .talk-log__title {
   margin: 0;
-  padding: 12px 16px;
   color: var(--text-soft);
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+.talk-log__quiet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.talk-log__quiet[hidden] {
+  display: none;
 }
 
 .talk-log__list {
@@ -1146,6 +1166,37 @@ button {
   align-self: flex-start;
   background: var(--bg-elev);
   color: var(--text);
+}
+
+.talk-log__speaker {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.talk-log__speaker.is-unknown {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.talk-log__row--note {
+  align-self: stretch;
+  max-width: 100%;
+  padding: 2px 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}
+
+.talk-log__kind {
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  text-transform: uppercase;
+  font-size: 0.68rem;
 }
 
 .talk-log__row--timings {

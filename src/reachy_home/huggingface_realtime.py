@@ -238,6 +238,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         self._active_response_id: str | None = None
         self._audio_response_id: str | None = None
         self._discarded_response_ids: deque[str] = deque(maxlen=32)
+        # Whether the last microphone frame found quiet mode on, to notice it ending.
+        self._was_quiet = False
         self._playback_interrupted = False
         # Set once the robot is going to sleep: nothing may cut its last words short.
         self._finishing_speech = False
@@ -692,6 +694,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         self, text: str, response: dict[str, Any] | None = None, *, respond: bool = True
     ) -> None:
         """Tell the model about an event and ask it to respond; with ``respond=False``, only note it as context."""
+        if self._is_quiet():
+            logger.debug("System event held back in quiet mode: %s", text)
+            return
         if not self.connection:
             logger.debug("System event skipped, no active connection: %s", text)
             return
@@ -870,6 +875,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             return
         input_transcript.deltas.append(delta)
 
+    def _is_quiet(self) -> bool:
+        """Whether quiet mode is on: nothing heard reaches the model and nothing it would say is played."""
+        return self.deps.quiet is not None and self.deps.quiet.enabled
+
     def _quiet_for(self) -> float:
         """Return how long the conversation has heard and said nothing, in seconds; 0 while the robot speaks."""
         if self.deps.movement_manager.is_speaking():
@@ -958,6 +967,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         """
         if self._nfc_transition:
             logger.debug("_safe_response_create: NFC transition in progress, dropping")
+            return
+        if self._is_quiet():
+            logger.debug("_safe_response_create: quiet mode, dropping")
             return
         await self._pending_responses.put(kwargs)
 
@@ -1308,6 +1320,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
 
                 async for event in self.connection:
                     logger.debug("Realtime event: %s", event.type)
+                    if self._is_quiet() and event.type.startswith("conversation.item.input_audio_transcription"):
+                        # Words from before quiet mode began, still being transcribed: neither shown nor answered.
+                        continue
                     if event.type == "input_audio_buffer.speech_started":
                         self._mark_activity("user_speech_started")
                         self._turn_user_done_at = None
@@ -1349,6 +1364,13 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                             except Exception as _ce:
                                 logger.debug("NFC transition: response.cancel failed: %s", _ce)
                         self._explicit_response_pending = False
+                        if self._is_quiet() and event.response.id is not None:
+                            # Quiet mode holds every reply: drop its audio and tools, and stop the backend making it.
+                            self._discarded_response_ids.append(event.response.id)
+                            try:
+                                await self.connection.response.cancel(response_id=event.response.id)
+                            except (ConnectionClosed, httpx.HTTPError, OSError) as exc:
+                                logger.warning("Quiet mode: failed to cancel a reply: %s", exc)
                         if self._turn_user_done_at is not None and self._turn_response_created_at is None:
                             self._turn_response_created_at = time.perf_counter()
                             delta_ms = (self._turn_response_created_at - self._turn_user_done_at) * 1000
@@ -1498,6 +1520,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                                 call_id,
                             )
                             continue
+                        if self._is_quiet() and self._tool_call_response_id in self._discarded_response_ids:
+                            logger.info("Quiet mode: dropping tool call %s from a held reply", tool_name)
+                            continue
 
                         self._in_flight_tool_calls.add(call_id)
                         background_tool = await self.tool_manager.start_tool(
@@ -1605,11 +1630,19 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             people.record(sample_rate, audio_frame)
             return
 
+        quiet = self.deps.quiet
+        if self._was_quiet and not self._is_quiet():
+            self._was_quiet = False
+            await self._inject_system_event("[Quiet mode is off: you may talk again. Say briefly that you are back.]")
+        self._was_quiet = self._is_quiet()
+
         connection = self.connection
         if connection:
+            # Quiet mode sends silence: nothing said reaches the model, and its turn detection still sees time pass.
+            sent = np.zeros_like(audio_frame) if self._was_quiet else audio_frame
             # Send to the realtime input buffer (guard against races during reconnect).
             try:
-                audio_message = base64.b64encode(audio_frame.tobytes()).decode("utf-8")
+                audio_message = base64.b64encode(sent.tobytes()).decode("utf-8")
                 await asyncio.wait_for(connection.input_audio_buffer.append(audio=audio_message), AUDIO_SEND_TIMEOUT_S)
             except TimeoutError:
                 # On a dead link the socket buffer fills, and every send, the websocket
@@ -1653,8 +1686,12 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                     0.5, lambda: self._set_listening(local=False)
                 )
 
-        if people is not None:
-            people.hear(sample_rate, audio_frame, self._movement_listening, self.deps.movement_manager.is_speaking())
+        speaking = self.deps.movement_manager.is_speaking()
+        if quiet is not None and self._was_quiet:
+            # Heard only for the wake phrase: no voice identification, nothing kept.
+            quiet.hear(sample_rate, audio_frame, self._movement_listening, speaking)
+        elif people is not None:
+            people.hear(sample_rate, audio_frame, self._movement_listening, speaking)
 
     async def shutdown(self) -> None:
         """Shutdown the handler."""

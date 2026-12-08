@@ -15,6 +15,7 @@ import pytest
 import reachy_home.gestures as gestures_mod
 import reachy_home.conversation_handler as conv_mod
 import reachy_home.huggingface_realtime as hf_mod
+from reachy_home.quiet import QuietMode
 from reachy_home.config import config, get_default_voice, refresh_runtime_config_from_env
 from reachy_home.streaming import AdditionalOutputs
 from reachy_home.profile_voices import write_profile_voice_override
@@ -168,6 +169,35 @@ async def test_stuck_audio_send_drops_the_dead_connection(monkeypatch: pytest.Mo
     await asyncio.wait_for(handler.receive((16000, np.zeros(512, dtype=np.int16))), timeout=2.0)
 
     connection._connection.transport.abort.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_quiet_mode_sends_silence_and_hears_only_for_the_wake_phrase() -> None:
+    """While quiet the gateway gets silence and voice ID hears nothing; afterwards audio flows and it says it's back."""
+    quiet = QuietMode(AsyncMock())
+    quiet.hear = MagicMock()  # type: ignore[method-assign]
+    people = MagicMock(recording=False)
+    handler = HuggingFaceRealtimeHandler(
+        ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock(), people=people, quiet=quiet)
+    )
+    handler.connection = AsyncMock()
+    microphone = np.full(512, 1000, dtype=np.int16)
+
+    def last_sent() -> bytes:
+        return base64.b64decode(handler.connection.input_audio_buffer.append.await_args.kwargs["audio"])
+
+    quiet.set(True, "test")
+    await handler.receive((16000, microphone))
+    assert last_sent() == np.zeros(512, dtype=np.int16).tobytes()
+    quiet.hear.assert_called_once()
+    people.hear.assert_not_called()
+    handler.connection.conversation.item.create.assert_not_awaited()
+
+    quiet.set(False, "test")
+    await handler.receive((16000, microphone))
+    assert last_sent() == microphone.tobytes()
+    people.hear.assert_called_once()
+    handler.connection.conversation.item.create.assert_awaited_once()
 
 
 @pytest.mark.asyncio

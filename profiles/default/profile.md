@@ -17,6 +17,7 @@ default_tools = [
   "volume_control",
   "robot_status",
   "get_time",
+  "quiet_mode",
   "pollen_robotics_reachy_mini_search_tool__search_web",
   "get_weather",
   "pollen_robotics_reachy_mini_knowledge_tool__get_info",

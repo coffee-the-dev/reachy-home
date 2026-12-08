@@ -164,6 +164,7 @@ def run(
         get_hf_connection_selection().mode,
     )
 
+    from reachy_home.quiet import QuietMode
     from reachy_home.console import LocalStream
     from reachy_home.rfid_routes import accessory_personality_on_reader
     from reachy_home.people.client import IdentityClient
@@ -201,7 +202,8 @@ def run(
     movement_manager = MovementManager(current_robot=robot)
     attention = AttentionController(robot, movement_manager, AttentionSettings.from_stored(stored_settings.attention))
 
-    people = People(robot, IdentityClient(config.IDENTITY_URL), instance_path)
+    identity = IdentityClient(config.IDENTITY_URL)
+    people = People(robot, identity, instance_path)
     attention.on_face = people.see
     people.latest_frame = attention.latest_frame
     # Before the tools load: the accessory-personality tool reads the voice list into its schema on import.
@@ -215,6 +217,7 @@ def run(
         camera_enabled=not args.no_camera and config.CAMERA_ENABLED,
         attention=attention,
         people=people,
+        quiet=QuietMode(identity.transcribe),
     )
 
     def build_handler() -> ConversationHandler:

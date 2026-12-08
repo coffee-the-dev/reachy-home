@@ -1,4 +1,4 @@
-"""Async client for the speaker-id and faces HTTP APIs that identify people."""
+"""Async client for the speaker-id, faces and transcription HTTP APIs that identify people and hear them."""
 
 from typing import Any
 from urllib.parse import quote
@@ -8,6 +8,8 @@ import httpx
 
 # Short: identification runs after every utterance and must not pile up behind a dead link.
 _TIMEOUT = httpx.Timeout(10.0, connect=3.0)
+# The speech recogniser behind the same base URL; the conversation's gateway uses it too.
+TRANSCRIPTION_MODEL = "Qwen/Qwen3-ASR-1.7B"
 
 
 class IdentityError(Exception):
@@ -20,7 +22,7 @@ class IdentityError(Exception):
 
 
 class IdentityClient:
-    """Talk to the speaker-id and faces services behind one base URL.
+    """Talk to the speaker-id, faces and transcription services behind one base URL.
 
     A client per request: calls come from the conversation loop and the RPC loop, and a connection pool belongs to one.
     """
@@ -56,6 +58,12 @@ class IdentityClient:
         """Return the best-matching speaker (or None) for one utterance as WAV."""
         files = {"file": ("utterance.wav", wav, "audio/wav")}
         return dict(await self._request("POST", "/v1/speakers/identify", files=files))
+
+    async def transcribe(self, wav: bytes) -> str:
+        """Return what was said in one utterance as WAV."""
+        files = {"file": ("utterance.wav", wav, "audio/wav")}
+        data = {"model": TRANSCRIPTION_MODEL}
+        return str((await self._request("POST", "/v1/audio/transcriptions", files=files, data=data))["text"])
 
     async def add_voice_sample(self, name: str, wav: bytes) -> dict[str, Any]:
         """Add a WAV sample to ``name``'s voice."""
