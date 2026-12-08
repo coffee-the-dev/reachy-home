@@ -161,6 +161,8 @@ def test_prompt_lists_general_facts_then_a_section_per_person(tmp_path: Path, mo
 
     assert prompt.splitlines()[2:] == [
         "- The house is blue",
+        "Several people talk to you. Use a name only when you are told who is speaking or in front of you, "
+        "never from these facts alone.",
         "About Alex:",
         "- Plays chess",
         "About Bea:",

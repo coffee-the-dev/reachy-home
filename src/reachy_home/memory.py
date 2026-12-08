@@ -225,7 +225,14 @@ def format_memory_for_prompt(instance_path: str | Path | None = None) -> str:
 
     sections = ["Things you remember about the user (use this context naturally,", "do not recite the list verbatim):"]
     sections += [f"- {fact.text}" for fact in facts if fact.person is None]
-    for person in sorted({fact.person for fact in facts if fact.person is not None}):
+    people = sorted({fact.person for fact in facts if fact.person is not None})
+    if people:
+        # Without this, "About Theo: - User's name is Theo" reads as "the user is Theo", whoever is talking.
+        sections.append(
+            "Several people talk to you. Use a name only when you are told who is speaking or in front of you, "
+            "never from these facts alone."
+        )
+    for person in people:
         sections.append(f"About {person}:")
         sections += [f"- {fact.text}" for fact in facts if fact.person == person]
     return "\n".join(sections)
