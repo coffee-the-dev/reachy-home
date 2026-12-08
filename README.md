@@ -257,7 +257,7 @@ Use the maintained [weather](https://huggingface.co/spaces/pollen-robotics/reach
 
 ## Attention
 
-Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 110° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°) and eases into that limit rather than stopping against it. The gaze itself stops at 110° each way, leaving room for a move's own turn, and whatever a move adds, the commanded head stays within 160° and the body within 150°: a head pose past 180° reads as the other side, and the daemon would swing the body round the long way to keep the neck in range.
+Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°) and eases into that limit rather than stopping against it. The gaze reaches 170° each way: all round but the 20° straight behind, which the camera still covers. Targets arrive as directions (±180°); the gaze takes the turn nearest its last one. A target up to 30° past reach is watched from the limit; further, the gaze turns back round the other way, at the usual speed limits. Whatever a move adds, the commanded head stays within 170° and within 60° of the body, and the body within 150°: past 180° a head pose reads as facing the other side, and the daemon's automatic body yaw (on by default, and any client can switch it on) would swing the body round the long way at full speed, which once knocked the robot over. Inside these limits every pose means the same with automatic body yaw on or off.
 
 Motion is limited so a turn can neither jolt the robot nor tip it: the body turns at most 45°/s and accelerates at most 90°/s², the head 100°/s and 400°/s², the pitch 60°/s and 300°/s², and every turn brakes in time to stop on its target without overshooting (`attention/gaze.py`). As a last resort a thrash guard watches the body: more than 270° of travel within 6 s (a full scan covers about 120°) holds the gaze still for 5 s, ignoring everything seen and heard, and logs a `guard` event.
 
@@ -286,7 +286,7 @@ All settings live in **Settings → Attention** (`attention.get` / `attention.se
 | `search_s` | `4` | How long to look for someone who left the frame. |
 | `idle_scan_enabled` | `true` | Pan when idle. |
 | `idle_scan_after_s` | `60` | Quiet time before the scan starts. |
-| `idle_scan_range_deg` | `110` | Pan range each side, up to 150. |
+| `idle_scan_range_deg` | `170` | Pan range each side, up to 170 (170 covers all round with the camera). |
 | `idle_scan_speed_deg_s` | `20` | Pan speed. |
 
 ## People

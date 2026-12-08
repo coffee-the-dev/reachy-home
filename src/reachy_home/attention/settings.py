@@ -26,7 +26,7 @@ class AttentionSettings:
     search_s: float = 4.0
     idle_scan_enabled: bool = True
     idle_scan_after_s: float = 60.0
-    idle_scan_range_deg: float = 110.0
+    idle_scan_range_deg: float = 170.0
     idle_scan_speed_deg_s: float = 20.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,7 +61,7 @@ _BOUNDS: dict[str, tuple[float, float]] = {
     "min_confidence": (0.05, 0.95),
     "search_s": (0.0, 30.0),
     "idle_scan_after_s": (5.0, 3600.0),
-    "idle_scan_range_deg": (10.0, 150.0),
+    "idle_scan_range_deg": (10.0, 170.0),
     "idle_scan_speed_deg_s": (2.0, 90.0),
 }
 

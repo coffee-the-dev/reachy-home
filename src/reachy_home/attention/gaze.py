@@ -14,12 +14,19 @@ from reachy_mini.utils import create_head_pose
 # Mechanical limits are 160° for the body and 65° for the head relative to it; stay inside both.
 MAX_HEAD_RELATIVE_YAW_RAD = math.radians(55.0)
 MAX_PITCH_RAD = math.radians(30.0)
-# Where attention may look, body included: far enough round to leave room for a move's own turn on top.
-MAX_GAZE_YAW_RAD = math.radians(110.0)
-# Whatever a move adds, the commanded pose stays inside these. A head pose is a rotation, so past ±180° it reads as
-# the other side and the daemon swings the body round the long way to keep the neck in range: that knocked it over.
-MAX_POSE_HEAD_YAW_RAD = math.radians(160.0)
-MAX_POSE_BODY_YAW_RAD = math.radians(150.0)
+MAX_BODY_YAW_RAD = math.radians(150.0)
+# Every commanded head stays this short of ±180° and within MAX_POSE_HEAD_RELATIVE_YAW_RAD of the body. Past 180° a head
+# pose reads as facing the other side, and the daemon's automatic body yaw (on by default; any client can switch it on)
+# swings the body round the long way to keep the neck in range: in simulation 150° to -121° at 2200°/s, and on the robot
+# it knocked it over. Inside these limits a pose means the same with automatic body yaw on or off.
+MAX_POSE_HEAD_YAW_RAD = math.radians(170.0)
+MAX_POSE_HEAD_RELATIVE_YAW_RAD = math.radians(60.0)
+MAX_POSE_BODY_YAW_RAD = MAX_BODY_YAW_RAD
+# Where attention may look: all round but the 20° straight behind, which the camera still covers.
+MAX_GAZE_YAW_RAD = MAX_POSE_HEAD_YAW_RAD
+# A target this little past reach is watched from the limit, which the camera still covers; further, the gaze goes
+# round the other way to it.
+PAST_REACH_SLACK_RAD = math.radians(30.0)
 # The body starts following once the head is turned this far from it, then keeps following until it settles.
 BODY_DEADBAND_RAD = math.radians(20.0)
 BODY_SETTLED_RAD = math.radians(1.0)
@@ -74,14 +81,27 @@ class GazeFollower:
         self._pitch = _Axis(4.0, math.radians(PITCH_SPEED_DEG_S), math.radians(PITCH_ACCEL_DEG_S2))
         self._body = _Axis(2.0, math.radians(BODY_SPEED_DEG_S), math.radians(BODY_ACCEL_DEG_S2))
         self._body_target = 0.0
+        self._target_yaw = 0.0
+
+    def _resolve(self, yaw: float) -> float:
+        """Return the turn toward ``yaw`` (a direction, any multiple of 360° off) nearest the last target, in reach."""
+        # Targets arrive wrapped to ±180°: following the same turn on through straight behind, instead of jumping to
+        # the other side's equivalent, keeps the gaze moving continuously round the back.
+        nearest = self._target_yaw + math.remainder(yaw - self._target_yaw, math.tau)
+        if abs(nearest) <= MAX_GAZE_YAW_RAD:
+            return nearest
+        if abs(nearest) - MAX_GAZE_YAW_RAD <= PAST_REACH_SLACK_RAD:
+            return math.copysign(MAX_GAZE_YAW_RAD, nearest)
+        return nearest - math.copysign(math.tau, nearest)
 
     def step(self, target: Gaze | None, dt: float) -> tuple[float, float, float]:
         """Advance ``dt`` seconds toward ``target``; return (gaze yaw, gaze pitch, body yaw) in radians."""
         target = target or Gaze(0.0, 0.0)
-        target_yaw = float(np.clip(target.yaw, -MAX_GAZE_YAW_RAD, MAX_GAZE_YAW_RAD))
+        target_yaw = self._target_yaw = self._resolve(target.yaw)
+        body_target = float(np.clip(target_yaw, -MAX_BODY_YAW_RAD, MAX_BODY_YAW_RAD))
         following = abs(self._body_target - self._body.position) > BODY_SETTLED_RAD
-        if following or abs(target_yaw - self._body_target) > BODY_DEADBAND_RAD:
-            self._body_target = target_yaw
+        if following or abs(body_target - self._body_target) > BODY_DEADBAND_RAD:
+            self._body_target = body_target
         body = self._body.step(self._body_target, dt)
 
         # Aim the head no further than the neck allows from where the body is, so it eases into the limit and is
@@ -102,10 +122,13 @@ class GazeFollower:
     ) -> tuple[NDArray[np.floating[Any]], float]:
         """Turn a move's head pose and body yaw toward the gaze, so the move plays relative to where it looks."""
         yaw, pitch, body = self.step(target, dt)
-        # Give up as much of the gaze as the move's own turn needs to keep the head short of the flip.
-        move_yaw = math.atan2(head[1, 0], head[0, 0])
-        yaw = float(np.clip(yaw + move_yaw, -MAX_POSE_HEAD_YAW_RAD, MAX_POSE_HEAD_YAW_RAD)) - move_yaw
         body_yaw = float(np.clip(body_yaw + body, -MAX_POSE_BODY_YAW_RAD, MAX_POSE_BODY_YAW_RAD))
+        # Give up as much of the gaze as the move's own turn needs to keep the head within the neck's reach of the body
+        # and short of the flip.
+        move_yaw = math.atan2(head[1, 0], head[0, 0])
+        low = max(body_yaw - MAX_POSE_HEAD_RELATIVE_YAW_RAD, -MAX_POSE_HEAD_YAW_RAD)
+        high = min(body_yaw + MAX_POSE_HEAD_RELATIVE_YAW_RAD, MAX_POSE_HEAD_YAW_RAD)
+        yaw = float(np.clip(yaw + move_yaw, low, high)) - move_yaw
         return create_head_pose(pitch=pitch, yaw=yaw, degrees=False) @ head, body_yaw
 
 

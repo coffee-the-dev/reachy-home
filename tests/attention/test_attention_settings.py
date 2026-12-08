@@ -10,7 +10,7 @@ from reachy_home.attention.settings import AttentionSettings
 @pytest.mark.parametrize(
     "values",
     [
-        {"idle_scan_range_deg": 170},
+        {"idle_scan_range_deg": 210},
         {"detect_fps": "fast"},
         {"tracking_enabled": 1},
         {"detect_url": "https://gateway.example.com/v1/detect/stream"},

@@ -12,6 +12,7 @@ from reachy_home.attention.gaze import (
     MAX_POSE_BODY_YAW_RAD,
     MAX_POSE_HEAD_YAW_RAD,
     MAX_HEAD_RELATIVE_YAW_RAD,
+    MAX_POSE_HEAD_RELATIVE_YAW_RAD,
     Gaze,
     ThrashGuard,
     GazeFollower,
@@ -46,27 +47,76 @@ def test_a_far_turn_brings_the_body_along_without_overstretching_the_neck() -> N
     assert pitch == pytest.approx(math.radians(10.0), abs=1e-3)
 
 
-def test_a_target_out_of_reach_stops_at_the_limits() -> None:
-    """Behind the robot: the body stops at its limit and the gaze stops short of ±180°, where it would flip sides."""
-    poses = follow(Gaze(math.radians(-250.0), 0.0), 8.0)
-
-    assert all(abs(yaw) <= MAX_GAZE_YAW_RAD + 1e-9 for yaw, _, _ in poses)
-    *_, (yaw, _, body) = poses
-    assert body == pytest.approx(-MAX_GAZE_YAW_RAD, abs=1e-2)
-    assert yaw == pytest.approx(-MAX_GAZE_YAW_RAD, abs=1e-2)
+def wrapped(degrees: float) -> Gaze:
+    """Return a level target as perception reports it: a direction, wrapped to ±180°."""
+    return Gaze(math.remainder(math.radians(degrees), math.tau), 0.0)
 
 
-def test_a_move_turning_far_at_the_gaze_limit_never_flips_the_head_or_overturns_the_body() -> None:
-    """A move's own 80° turn on top of a gaze at its limit stays inside the pose limits instead of wrapping past 180°."""
-    follower = GazeFollower()
-    move_head = create_head_pose(yaw=80.0, degrees=True)
+def settle_at(follower: GazeFollower, degrees: float) -> None:
+    """Turn ``follower`` round to ``degrees`` the way a person walking there would lead it, then let it settle."""
+    for tick in range(int(abs(degrees) / 30.0 * 60)):
+        follower.step(wrapped(math.copysign(30.0 * tick * DT, degrees)), DT)
     for _ in range(int(8 * 60)):
-        head, body_yaw = follower.apply(Gaze(math.radians(170.0), 0.0), DT, move_head, math.radians(60.0))
+        follower.step(wrapped(degrees), DT)
+
+
+def test_all_round_but_straight_behind_is_in_reach() -> None:
+    """170° either way: the body turns to its limit and the head the rest, the neck within its range."""
+    for side in (1.0, -1.0):
+        poses = follow(wrapped(side * 170.0), 10.0)
+
+        assert all(abs(yaw - body) <= MAX_HEAD_RELATIVE_YAW_RAD + 1e-9 for yaw, _, body in poses)
+        *_, (yaw, _, body) = poses
+        assert yaw == pytest.approx(side * MAX_GAZE_YAW_RAD, abs=1e-2)
+        assert body == pytest.approx(side * MAX_POSE_BODY_YAW_RAD, abs=1e-2)
+
+
+def test_someone_walking_round_the_back_is_watched_from_the_limit_without_the_body_turning_back() -> None:
+    """From 150° to 195°, reported as -165° once past 180°: the gaze stops at its limit and the body never swings."""
+    follower = GazeFollower()
+    settle_at(follower, 150.0)
+    bodies = []
+    for tick in range(int(9 * 60)):
+        yaw, _, body = follower.step(wrapped(150.0 + 5.0 * tick * DT), DT)
+        bodies.append(body)
+        assert abs(yaw) <= MAX_GAZE_YAW_RAD + 1e-9
+    for _ in range(int(3 * 60)):
+        yaw, _, _ = follower.step(wrapped(195.0), DT)
+
+    assert all(later >= earlier - 1e-9 for earlier, later in zip(bodies, bodies[1:]))
+    assert yaw == pytest.approx(MAX_GAZE_YAW_RAD, abs=1e-2)
+
+
+def test_a_target_far_past_reach_is_reached_the_other_way_round_within_the_limits() -> None:
+    """Settled at 170°, a target at 230° (-130°) is out of reach that way: the gaze unwinds round the front, gently."""
+    follower = GazeFollower()
+    settle_at(follower, 170.0)
+    bodies = [follower.current()[2]]
+    for _ in range(int(15 * 60)):
+        yaw, _, body = follower.step(wrapped(230.0), DT)
+        bodies.append(body)
+        assert abs(yaw) <= MAX_GAZE_YAW_RAD + 1e-9
+
+    speeds = [math.degrees(later - earlier) / DT for earlier, later in zip(bodies, bodies[1:])]
+    assert max(abs(speed) for speed in speeds) <= BODY_SPEED_DEG_S + 1e-6
+    assert yaw == pytest.approx(math.radians(-130.0), abs=1e-2)
+    assert body == pytest.approx(math.radians(-130.0), abs=1e-2)
+
+
+@pytest.mark.parametrize("move_yaw_deg", [80.0, -80.0])
+def test_a_move_at_the_gaze_limit_never_takes_the_head_past_the_flip_or_the_neck_past_its_reach(
+    move_yaw_deg: float,
+) -> None:
+    """A move's own 80° turn and 60° twist on top of a gaze at 170° keep every pose one automatic body yaw reads alike."""
+    follower = GazeFollower()
+    settle_at(follower, 170.0)
+    move_head = create_head_pose(yaw=move_yaw_deg, degrees=True)
+    for _ in range(int(8 * 60)):
+        head, body_yaw = follower.apply(wrapped(170.0), DT, move_head, math.radians(60.0))
         head_yaw = math.atan2(head[1, 0], head[0, 0])
-        assert 0.0 < head_yaw <= MAX_POSE_HEAD_YAW_RAD + 1e-9
-        assert body_yaw <= MAX_POSE_BODY_YAW_RAD + 1e-9
-    assert head_yaw == pytest.approx(MAX_POSE_HEAD_YAW_RAD, abs=1e-3)
-    assert body_yaw == pytest.approx(MAX_POSE_BODY_YAW_RAD)
+        assert abs(head_yaw) <= MAX_POSE_HEAD_YAW_RAD + 1e-9
+        assert abs(head_yaw - body_yaw) <= MAX_POSE_HEAD_RELATIVE_YAW_RAD + 1e-9
+        assert abs(body_yaw) <= MAX_POSE_BODY_YAW_RAD + 1e-9
 
 
 @pytest.mark.parametrize("turn_deg", [30.0, 120.0, -140.0])

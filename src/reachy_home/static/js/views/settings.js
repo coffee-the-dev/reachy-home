@@ -553,7 +553,7 @@ const ATTENTION_GROUPS = [
     toggle: ["idle_scan_enabled", "Idle scan", "After a quiet spell with nobody seen or heard, pan the body back and forth until someone shows up."],
     fields: [
       ["idle_scan_after_s", "Start after quiet (s)", { min: 5, max: 3600, step: 5 }],
-      ["idle_scan_range_deg", "Range (± degrees)", { min: 10, max: 150, step: 5 }],
+      ["idle_scan_range_deg", "Range (± degrees)", { min: 10, max: 170, step: 5 }],
       ["idle_scan_speed_deg_s", "Speed (degrees/s)", { min: 2, max: 90, step: 1 }],
     ],
   },
