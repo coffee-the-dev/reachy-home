@@ -29,11 +29,27 @@ def _legacy(tmp_path: Path, memory: bool = False) -> Path:
 
 
 def test_defaults_beside_the_daemon_config(tmp_path: Path, _config_home: Path) -> None:
-    """Without an override the data lives next to the daemon's own config."""
+    """Without an override the data lives next to the daemon's own config, in a folder of its own."""
     resolved = resolve_instance_path(tmp_path / "site-packages")
 
-    assert resolved == _config_home / "reachy_mini" / "conversation_app"
+    assert resolved == _config_home / "reachy_mini" / "reachy_home"
     assert resolved.is_dir()
+
+
+def test_starts_from_a_copy_of_the_folder_shared_with_the_conversation_app(tmp_path: Path, _config_home: Path) -> None:
+    """Settings and memory carry over, and Pollen's conversation app keeps its own copy untouched."""
+    shared = _config_home / "reachy_mini" / "conversation_app"
+    shared.mkdir(parents=True)
+    (shared / "startup_settings.json").write_text('{"backend": "huggingface"}')
+    (shared / "settings.json").write_text('{"attention": {"tracking_enabled": false}}')
+    (shared / "memory.v1.json").write_text('{"version": 1, "facts": ["likes tea"]}')
+
+    resolved = resolve_instance_path(tmp_path / "site-packages")
+    (resolved / "startup_settings.json").write_text('{"backend": "changed"}')
+
+    assert "likes tea" in (resolved / "memory.v1.json").read_text()
+    assert (resolved / "settings.json").read_text() == '{"attention": {"tracking_enabled": false}}'
+    assert (shared / "startup_settings.json").read_text() == '{"backend": "huggingface"}'
 
 
 def test_env_override_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

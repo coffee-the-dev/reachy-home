@@ -509,6 +509,7 @@ _INSTANCE_DATA_NAMES = (
     "memory.v1.json",
     ".env",
     "startup_settings.json",
+    "settings.json",
     "profile_toolsets.json",
     "user_personalities",
 )
@@ -546,15 +547,18 @@ def resolve_instance_path(legacy: Path) -> Path:
 
     ``legacy`` is the installed package directory the app used to write into,
     where the data is invisible to users and dies with the venv. The default is
-    now a sibling of the daemon's own config (``~/.config/reachy_mini``), with
-    ``REACHY_MINI_INSTANCE_PATH`` as an override. An unusable value warns and
+    now ``reachy_home`` beside the daemon's own config (``~/.config/reachy_mini``),
+    with ``REACHY_MINI_INSTANCE_PATH`` as an override. An unusable value warns and
     falls back: a bad path must not stop the robot from talking.
     """
     override = os.getenv(INSTANCE_PATH_ENV)
-    target = Path(override).expanduser() if override else Path(user_config_dir("reachy_mini")) / "conversation_app"
+    config_home = Path(user_config_dir("reachy_mini"))
+    target = Path(override).expanduser() if override else config_home / "reachy_home"
+    # Before the rename this app shared Pollen's conversation app folder, which that app still uses: start from a copy.
+    shared = config_home / "conversation_app"
     try:
         target.mkdir(parents=True, exist_ok=True)
-        _migrate_instance_data(legacy, target)
+        _migrate_instance_data(shared if shared.is_dir() and shared != target else legacy, target)
     except OSError as exc:
         logger.warning("Instance path %s is unusable (%s); falling back to %s", target, exc, legacy)
         return legacy
