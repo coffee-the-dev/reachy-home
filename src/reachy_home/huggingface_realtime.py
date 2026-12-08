@@ -870,10 +870,18 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             return
         input_transcript.deltas.append(delta)
 
+    def _quiet_for(self) -> float:
+        """Return how long the conversation has heard and said nothing, in seconds; 0 while the robot speaks."""
+        if self.deps.movement_manager.is_speaking():
+            return 0.0
+        return time.monotonic() - self.last_activity_time
+
     async def start_up(self) -> None:
         """Start the handler with minimal retries on unexpected websocket closure."""
         if self.deps.people is not None:
-            self.deps.people.bind(partial(self._inject_system_event, respond=False))
+            self.deps.people.bind(
+                partial(self._inject_system_event, respond=False), self._inject_system_event, self._quiet_for
+            )
         if config.LOCAL_VAD_ENABLED:
             try:
                 self._local_vad = await asyncio.to_thread(SileroVAD)

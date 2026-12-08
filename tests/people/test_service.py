@@ -12,7 +12,7 @@ import pytest_asyncio
 import reachy_home.people.service as service_mod
 from reachy_home.memory import add_memory_fact
 from reachy_home.people.client import IdentityError, IdentityClient
-from reachy_home.people.service import REPEAT_AFTER_S, People
+from reachy_home.people.service import GREET_QUIET_S, REPEAT_AFTER_S, GREET_COOLDOWN_S, People
 
 
 RATE = 16000
@@ -56,6 +56,8 @@ class Harness:
         self.services = FakeServices()
         self.now = 1000.0
         self.told: list[str] = []
+        self.greetings: list[str] = []
+        self.quiet = GREET_QUIET_S + 1
         self.speakers: list[dict[str, Any]] = []
         self.robot = MagicMock()
         client = IdentityClient("http://identity", httpx.MockTransport(self.services))
@@ -65,7 +67,17 @@ class Harness:
         async def tell(text: str) -> None:
             self.told.append(text)
 
-        self.people.bind(tell)
+        async def greet(text: str) -> None:
+            self.greetings.append(text)
+
+        self.people.bind(tell, greet, lambda: self.quiet)
+
+    async def watch(self, name: str, seconds: float, step: float = 0.5) -> None:
+        """Report ``name`` as the face followed every ``step`` for ``seconds``, like the attention loop."""
+        for _ in range(int(seconds / step) + 1):
+            self.people.see(name)
+            self.now += step
+        await asyncio.sleep(0.01)
 
     async def utterance(self) -> None:
         """Speak for 1.5 s, stop, and wait for the identification to finish."""
@@ -164,6 +176,55 @@ async def test_a_voice_and_a_face_are_announced_independently(harness: Harness) 
     await asyncio.sleep(0.01)
 
     assert harness.told == ["The person speaking now is Alex.", "Alex is in front of you."]
+
+
+@pytest.mark.asyncio
+async def test_a_known_face_held_in_a_quiet_room_is_greeted_once_per_cooldown(harness: Harness) -> None:
+    """Alex settling in view gets one greeting; leaving and coming back soon does not repeat it, hours later does."""
+    await harness.watch("Alex", 1.5)
+    assert harness.greetings == []
+
+    await harness.watch("Alex", 10)
+    assert len(harness.greetings) == 1 and "Alex" in harness.greetings[0]
+
+    harness.now += 600
+    await harness.watch("Alex", 10)
+    assert len(harness.greetings) == 1
+
+    harness.now += GREET_COOLDOWN_S
+    await harness.watch("Alex", 10)
+    assert len(harness.greetings) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_flickering_identity_is_not_an_arrival(harness: Harness) -> None:
+    """A face recognised as Alex, then Bea, then Alex never holds one name long enough to be greeted."""
+    for _ in range(10):
+        await harness.watch("Alex", 1)
+        await harness.watch("Bea", 1)
+
+    assert harness.greetings == []
+
+
+@pytest.mark.asyncio
+async def test_no_greeting_mid_conversation_nor_in_the_next_lull(harness: Harness) -> None:
+    """Arriving while the conversation is busy uses up the greeting, so a pause later brings no belated hello."""
+    harness.quiet = 5
+    await harness.watch("Alex", 5)
+    harness.quiet = GREET_QUIET_S + 1
+    harness.now += 60
+    await harness.watch("Alex", 5)
+
+    assert harness.greetings == []
+
+
+@pytest.mark.asyncio
+async def test_someone_heard_talking_is_not_greeted_on_sight(harness: Harness) -> None:
+    """Alex already spoke to the robot, so seeing them settle in view is no arrival worth a hello."""
+    await harness.utterance()
+    await harness.watch("Alex", 5)
+
+    assert harness.greetings == []
 
 
 @pytest.mark.asyncio

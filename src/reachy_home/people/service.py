@@ -1,6 +1,7 @@
 """Who is speaking and who is in view: identify them, tell the conversation, and manage the enrolled people."""
 
 import re
+import math
 import time
 import asyncio
 import logging
@@ -24,6 +25,13 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 MIN_ENROL_SECONDS, MAX_ENROL_SECONDS, DEFAULT_ENROL_SECONDS = 3.0, 15.0, 8.0
 # Someone already announced is announced again after this long, and a speaker older than this is not "current".
 REPEAT_AFTER_S = 300.0
+# Greeting someone on sight is decided here, not by the model: the same face held this long (an identity that
+# flickers is no arrival), a conversation silent this long, and once per person per cooldown.
+GREET_SEEN_FOR_S = 2.0
+GREET_QUIET_S = 30.0
+GREET_COOLDOWN_S = 4 * 3600.0
+# A face not reported for this long has left; seeing it again is a new arrival.
+FACE_GONE_AFTER_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -56,14 +64,28 @@ class People:
         self._enrol_rate = 0
         self._announced: dict[str, tuple[str, float]] = {}
         self._announce: Callable[[str], Awaitable[None]] | None = None
+        self._greet: Callable[[str], Awaitable[None]] | None = None
+        self._quiet_for: Callable[[], float] = lambda: 0.0
+        # The face followed (name, since when), when it was last reported, and whether its arrival was decided.
+        self._arrival: tuple[str, float] | None = None
+        self._last_face_at = -math.inf
+        self._arrival_decided = False
+        # When each person was last greeted or heard talking: the greeting cooldown runs from then.
+        self._greeted: dict[str, float] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self.speaker = Speaker()
         # Called with {"name", "score"} whenever the identified speaker changes; any thread.
         self.on_speaker: Callable[[dict[str, Any]], None] | None = None
 
-    def bind(self, announce: Callable[[str], Awaitable[None]]) -> None:
-        """Tell the conversation through ``announce``, which runs on the calling event loop."""
-        self._announce, self._loop = announce, asyncio.get_running_loop()
+    def bind(
+        self,
+        announce: Callable[[str], Awaitable[None]],
+        greet: Callable[[str], Awaitable[None]],
+        quiet_for: Callable[[], float],
+    ) -> None:
+        """Talk on the calling loop: ``announce`` adds context, ``greet`` asks for a reply; ``quiet_for`` is silence (s)."""
+        self._announce, self._greet, self._quiet_for = announce, greet, quiet_for
+        self._loop = asyncio.get_running_loop()
 
     def speaker_name(self) -> str | None:
         """Return who is speaking, or None when unknown or not heard for a while."""
@@ -88,8 +110,31 @@ class People:
 
     def see(self, name: str) -> None:
         """Note that the person followed is ``name``; any thread, cheap enough for every tick."""
-        if self._loop is not None and self._due("face", name):
+        if self._loop is None:
+            return
+        now = self._clock()
+        arrival = self._arrival
+        if arrival is None or arrival[0] != name or now - self._last_face_at > FACE_GONE_AFTER_S:
+            arrival = self._arrival = (name, now)
+            self._arrival_decided = False
+        self._last_face_at = now
+        if self._due("face", name):
             asyncio.run_coroutine_threadsafe(self._tell(f"{name} is in front of you."), self._loop)
+        if not self._arrival_decided and now - arrival[1] >= GREET_SEEN_FOR_S:
+            self._arrival_decided = True
+            self._arrived(name, now)
+
+    def _arrived(self, name: str, now: float) -> None:
+        """Greet ``name``, now settled in view, unless greeted or heard lately or the conversation is busy."""
+        if self._loop is None or now - self._greeted.get(name, -math.inf) < GREET_COOLDOWN_S:
+            return
+        # Arriving mid-conversation counts as greeted, so a later lull does not bring a belated hello.
+        self._greeted[name] = now
+        if self.recording or self._quiet_for() < GREET_QUIET_S:
+            return
+        logger.info("Greeting %s on sight", name)
+        text = f"[System event: {name} has just come up to you. Greet them by name, in one short, natural sentence.]"
+        asyncio.run_coroutine_threadsafe(self._tell(text, respond=True), self._loop)
 
     def _due(self, kind: str, name: str) -> bool:
         """Whether to announce ``name`` as ``kind``: when it changed, or after the repeat interval."""
@@ -100,11 +145,12 @@ class People:
         self._announced[kind] = (name, now)
         return True
 
-    async def _tell(self, text: str) -> None:
-        if self._announce is None:
+    async def _tell(self, text: str, respond: bool = False) -> None:
+        send = self._greet if respond else self._announce
+        if send is None:
             return
         try:
-            await self._announce(text)
+            await send(text)
         except Exception:
             logger.exception("Failed to tell the conversation: %s", text)
 
@@ -124,8 +170,11 @@ class People:
         self.speaker = Speaker(name, score, self._clock())
         if changed and self.on_speaker is not None:
             self.on_speaker({"name": name, "score": score})
-        if name is not None and self._due("voice", name):
-            await self._tell(f"The person speaking now is {name}.")
+        if name is not None:
+            # Someone talking is already in the conversation: no greeting on sight for a while.
+            self._greeted[name] = self._clock()
+            if self._due("voice", name):
+                await self._tell(f"The person speaking now is {name}.")
 
     async def list_people(self) -> dict[str, Any]:
         """Return everyone known by voice, face or memories, the current speaker and the services' health."""
