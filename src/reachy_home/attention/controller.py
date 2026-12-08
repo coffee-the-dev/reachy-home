@@ -186,7 +186,8 @@ class AttentionController:
             elapsed = max(now - last_at, 1e-3)
             turning = max(abs(yaw - last_yaw), abs(body - last_body)) / elapsed > _MOVING_RAD_S
             last_at, last_yaw, last_body = now, yaw, body
-            self._moving = turning or self._movement_manager.is_playing_move()
+            playing = self._movement_manager.is_playing_move()
+            self._moving = turning or playing
             busy = self._movement_manager.is_speaking()
             if busy or self._moving:
                 deaf_until = now + _OWN_NOISE_TAIL_S
@@ -203,7 +204,7 @@ class AttentionController:
             heard = self._listen(now, settings, ignore)
 
             try:
-                gaze = self._focus.update(now, people, heard, busy)
+                gaze = self._focus.update(now, people, heard, busy, move_playing=playing)
             except Exception:
                 logger.exception("Attention update failed; looking straight ahead")
                 gaze = None

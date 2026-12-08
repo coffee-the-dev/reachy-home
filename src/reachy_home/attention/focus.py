@@ -56,7 +56,9 @@ class Focus:
         self._updated_at = now
         self._scan_direction = 1.0
 
-    def update(self, now: float, people: list[Person] | None, sound_yaw: float | None, busy: bool) -> Gaze:
+    def update(
+        self, now: float, people: list[Person] | None, sound_yaw: float | None, busy: bool, move_playing: bool = False
+    ) -> Gaze:
         """Advance to ``now``; ``people`` is a new frame's detections (None if no new frame), ``busy`` a conversation."""
         dt, self._updated_at = now - self._updated_at, now
         if self.mode == "holding":
@@ -92,7 +94,9 @@ class Focus:
             self.mode = "scanning"
             self._scan_direction = -1.0 if self._target.yaw > 0 else 1.0
         if self.mode == "scanning":
-            self._scan(dt)
+            # An emote or sneeze plays where the robot looks: the pan waits for it instead of dragging it sideways.
+            if not move_playing:
+                self._scan(dt)
         elif self.mode == "rest" and not settings.idle_scan_enabled and quiet_for > RETURN_HOME_S:
             self._target = Gaze(0.0, 0.0)
         return self._target

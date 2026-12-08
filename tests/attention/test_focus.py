@@ -111,6 +111,17 @@ def test_idle_scan_pans_within_range_and_stops_for_a_person() -> None:
     assert focus.mode == "tracking"
 
 
+def test_the_idle_scan_pauses_while_a_move_plays_and_resumes_after() -> None:
+    """An emote or sneeze plays where the robot looks: the pan stops for it, then carries on from there."""
+    focus = Focus(AttentionSettings(idle_scan_after_s=5.0, idle_scan_speed_deg_s=40.0), now=0.0)
+    focus.update(6.0, None, None, busy=False)
+    paused_at = focus.update(6.5, None, None, busy=False).yaw
+
+    assert focus.update(8.0, None, None, busy=False, move_playing=True).yaw == paused_at
+    assert focus.mode == "scanning"
+    assert abs(focus.update(8.1, None, None, busy=False).yaw - paused_at) == pytest.approx(math.radians(40.0) * 0.1)
+
+
 def test_conversation_keeps_the_idle_scan_away() -> None:
     """While the robot is in a conversation the scan does not start, and a running scan stops."""
     focus = Focus(AttentionSettings(idle_scan_after_s=5.0), now=0.0)
