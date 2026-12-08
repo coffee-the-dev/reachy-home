@@ -27,6 +27,7 @@ Conversational app for the Reachy Mini robot combining realtime voice, vision, p
 - [Running the app](#running-the-app)
 - [LLM tools](#llm-tools-exposed-to-the-assistant)
 - [Creating and adding tools](#creating-and-adding-tools)
+- [Attention](#attention)
 - [Advanced features](#advanced-features)
 - [Contributing](#contributing)
 - [License](#license)
@@ -37,6 +38,7 @@ Conversational app for the Reachy Mini robot combining realtime voice, vision, p
 - Vision is handled by the realtime backend when the `camera` tool is used.
 - Layered motion system queues primary moves (dances, emotions, goto poses, breathing) while blending speech-reactive wobble.
 - Idle life from [reachy_alive](https://huggingface.co/spaces/HTurlet15/reachy_alive) (Apache-2.0): reachy_alive's breathing, and after every 25–60 s of quiet a yawn, stretch, sneeze, hiccups or a recorded mood, with their sounds (`play_idle_move`). The recorded moves come from the public [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and Pollen emotions datasets, downloaded on first use.
+- Attention: the robot turns toward whoever is talking (or a sudden noise), follows people the camera sees with its head and body (and keeps turning the way they left the frame), and pans the room when nobody has been around for a while. See [Attention](#attention).
 - Async tools integrate motion, camera capture, and MCP Tool Spaces. The optional web UI (`--ui`) manages conversations, personalities, tools, and settings, and its Talk view can show the live transcript. The backend's per-turn latencies appear there when **Settings → Developer options → Show response latencies** is on; the choice is saved across launches.
 
 ## Architecture
@@ -216,7 +218,7 @@ Every bundled profile enables `head_tracking` by default; users can still disabl
 | `idle_do_nothing` | Explicitly remain idle during an idle turn. Not intended for normal conversation turns. | Core install only. |
 | `play_idle_move` | Play one of reachy_alive's idle moves with its sounds; the idle policy calls it after 25–60 s of quiet. | Core install only. Downloads the [`HTurlet15/reachy-alive`](https://huggingface.co/datasets/HTurlet15/reachy-alive) and emotions datasets on first use. |
 | `move_head` | Queue a head pose change (left/right/up/down/front). | Core install only. |
-| `head_tracking` | Follow the user's face with the head, or stop following. | Core install only. Requires a daemon with the `vision` extra and a camera. |
+| `head_tracking` | Start or stop following the user (Settings → Attention keeps the saved choice; this lasts until restart). | Core install only. Needs the camera and the detect service (see [Attention](#attention)). |
 | `go_to_sleep` | Run Reachy's sleep movement and stop the current app after an explicit user request. | Core install only. |
 | `sweep_look` | Sweep Reachy's head left, right, and back to center. | Shared tool, enabled by default in the default profile. |
 | `remember` | Save one short, stable fact about the user for future sessions. | Core install only. Stored in the app instance data directory. |
@@ -249,6 +251,35 @@ Restart the app after adding the module. Use Tools → Tool access to enable it 
 To publish a remote tool, create a Gradio Space, expose its API as MCP with `mcp_server=True`, and give each function clear type hints and docstrings. Verify that `https://<space-subdomain>.hf.space/gradio_api/mcp/schema` lists the expected tools before installing the Space.
 
 Use the maintained [weather](https://huggingface.co/spaces/pollen-robotics/reachy-mini-weather-tool) and [search](https://huggingface.co/spaces/pollen-robotics/reachy-mini-search-tool) Spaces as examples. See Gradio's [MCP server guide](https://www.gradio.app/guides/building-mcp-server-with-gradio) for additional publishing guidance and [Installing Hugging Face Space tools](#installing-hugging-face-space-tools) for this app's installation steps.
+
+## Attention
+
+Where the robot looks is decided by `attention/` and layered under every move: dances, emotions and idle moves play relative to the gaze, and only the movement manager drives the motors. The head turns first; the body follows once the head is more than 20° off it, up to 150° each way. The head stays within 55° of the body (the mechanical limits are 160° and 65°).
+
+| Mode | When |
+|------|------|
+| Following | A person is in view. The same person is kept across frames (tracker IDs); the gaze aims a little below their face, from the pose keypoints (nose, eyes, ears) or the top of their box. |
+| Searching | The person was lost for 0.6 s. If they were moving or near the frame edge, the gaze goes 45° further the way they went and waits there for `search_s`. |
+| Turning to a sound | The mic array places speech, or a sound louder than `noise_threshold_dbfs`, more than 30° from the person followed. People near that direction take over within 3 s. The robot's own voice (and 0.6 s after it) is ignored. The array tells left from right but not front from back. |
+| Scanning | Nobody seen or heard and no conversation for `idle_scan_after_s`: the body pans ±`idle_scan_range_deg` at `idle_scan_speed_deg_s` until someone shows up or speaks. With the scan off, the gaze returns straight ahead after 30 s. |
+
+People are found by a YOLO26 detect service: the app sends camera frames over a WebSocket (`detect_url`, default `wss://gateway.example.com/v1/detect/stream`) and gets person boxes, pose keypoints and tracker IDs back. While it is unreachable the app retries with backoff; sound turning and the idle scan keep working.
+
+All settings live in **Settings → Attention** (`attention.get` / `attention.set` over `/rpc`) and are saved in `settings.json`, applying immediately:
+
+| Setting | Default | |
+|---------|---------|-|
+| `sound_turn_enabled` | `true` | Turn toward sounds. |
+| `noise_threshold_dbfs` | `-30` | Non-speech sounds louder than this also turn the head. |
+| `tracking_enabled` | `true` | Follow people. The `head_tracking` tool switches this until restart. |
+| `detect_url`, `detect_model` | `wss://gateway.example.com/v1/detect/stream`, `yolo26s-pose` | Detect service and model. |
+| `detect_fps` | `8` | Frames sent per second. |
+| `min_confidence` | `0.5` | Weaker person detections are ignored. |
+| `search_s` | `4` | How long to look for someone who left the frame. |
+| `idle_scan_enabled` | `true` | Pan when idle. |
+| `idle_scan_after_s` | `60` | Quiet time before the scan starts. |
+| `idle_scan_range_deg` | `110` | Pan range each side, up to 150. |
+| `idle_scan_speed_deg_s` | `20` | Pan speed. |
 
 ## Advanced features
 

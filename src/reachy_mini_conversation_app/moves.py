@@ -7,6 +7,8 @@ Design overview
 - The control loop runs near 100 Hz and is phase-aligned via a monotonic clock.
 - Idle behaviour starts an infinite `BreathingMove` after a short inactivity delay
   unless listening is active.
+- Every pose is turned toward the attention gaze (`set_gaze`), eased by a `GazeFollower`:
+  moves play relative to where the robot looks, and the body follows a far turn.
 
 Threading model
 - A dedicated worker thread owns all real-time state and issues `set_target`
@@ -39,8 +41,8 @@ from numpy.typing import NDArray
 from reachy_mini import ReachyMini
 from reachy_mini.utils import create_head_pose
 from reachy_mini.motion.move import Move
-from reachy_mini.utils.interpolation import compose_world_offset, linear_pose_interpolation
-from reachy_mini_conversation_app.dance_emotion_moves import EmotionQueueMove
+from reachy_mini.utils.interpolation import linear_pose_interpolation
+from reachy_mini_conversation_app.attention.gaze import Gaze, GazeFollower
 
 
 logger = logging.getLogger(__name__)
@@ -261,7 +263,6 @@ class MovementManager:
     ):
         """Initialize movement manager."""
         self.current_robot = current_robot
-        self._head_tracking = False
 
         # Single timing source for durations
         self._now = time.monotonic
@@ -285,10 +286,10 @@ class MovementManager:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._is_listening = False
-        # Speaking pauses tracking; the captured look-at pose anchors queued moves.
-        self._is_speaking = False
-        self._track_anchor: NDArray[np.float64] | None = None
+        self._gaze_follower = GazeFollower()
         self._last_commanded_pose: FullBodyPose = clone_full_body_pose(self.state.last_primary_pose)
+        # The last primary pose before the gaze turned it: where breathing and settling start from.
+        self._primary_pose: FullBodyPose = clone_full_body_pose(self._last_commanded_pose)
         self._listening_antennas: Tuple[float, float] = self._last_commanded_pose[1]
         self._antenna_unfreeze_blend = 1.0
         self._antenna_blend_duration = 0.4  # seconds to blend back after listening
@@ -304,6 +305,8 @@ class MovementManager:
         self._shared_state_lock = threading.Lock()
         self._shared_last_activity_time = self.state.last_activity_time
         self._shared_is_listening = self._is_listening
+        self._shared_gaze: Gaze | None = None
+        self._shared_is_speaking = False
         self._status_lock = threading.Lock()
         self._freq_stats = LoopFrequencyStats()
         self._freq_snapshot = LoopFrequencyStats()
@@ -362,18 +365,20 @@ class MovementManager:
         """
         self._command_queue.put(("set_listening", listening))
 
-    def set_head_tracking(self, enabled: bool) -> None:
-        """Start or stop following the user's face; thread-safe via the command queue."""
-        self._command_queue.put(("set_head_tracking", enabled))
+    def set_gaze(self, gaze: Gaze | None) -> None:
+        """Look toward ``gaze``, or straight ahead for None; moves play relative to it. Thread-safe."""
+        with self._shared_state_lock:
+            self._shared_gaze = gaze
 
     def set_speaking(self, speaking: bool) -> None:
-        """Pause head tracking while the assistant speaks, resume it afterwards.
+        """Record whether the assistant is speaking, so attention ignores its voice. Thread-safe."""
+        with self._shared_state_lock:
+            self._shared_is_speaking = speaking
 
-        On speaking, the current look-at pose is captured as an anchor so queued
-        moves stay on the user; when speaking stops the head is handed back to
-        daemon tracking. Thread-safe: posted to the worker command queue.
-        """
-        self._command_queue.put(("set_speaking", speaking))
+    def is_speaking(self) -> bool:
+        """Return whether the assistant is speaking."""
+        with self._shared_state_lock:
+            return self._shared_is_speaking
 
     def _poll_signals(self, current_time: float) -> None:
         """Apply queued commands."""
@@ -456,38 +461,6 @@ class MovementManager:
                 # Unfreeze: restart blending from frozen pose
                 self._antenna_unfreeze_blend = 0.0
             self.state.update_activity()
-        elif command == "set_head_tracking":
-            enabled = bool(payload)
-            if self._head_tracking == enabled:
-                return
-            self._head_tracking = enabled
-            self._track_anchor = None
-            # set_speaking is gated off while disabled, so its state would go stale across a toggle.
-            self._is_speaking = False
-            try:
-                if enabled:
-                    self.current_robot.start_head_tracking(weight=1.0)
-                else:
-                    self.current_robot.stop_head_tracking()
-            except Exception as e:
-                logger.warning("Head-tracking toggle failed: %s", e)
-        elif command == "set_speaking":
-            if not self._head_tracking:
-                return
-            speaking = bool(payload)
-            if self._is_speaking == speaking:
-                return
-            self._is_speaking = speaking
-            try:
-                if speaking and self.current_robot.get_tracked_face(wait=False).detected:
-                    # Pause only once a face is locked, else speech blocks acquisition.
-                    self._track_anchor = self.current_robot.get_current_head_pose()
-                    self.current_robot.start_head_tracking(weight=0.0)
-                elif not speaking:
-                    self._track_anchor = None
-                    self.current_robot.start_head_tracking(weight=1.0)
-            except Exception as e:
-                logger.warning("Head-tracking speaking handoff failed: %s", e)
         else:
             logger.warning("Unknown command received by MovementManager: %s", command)
 
@@ -532,25 +505,16 @@ class MovementManager:
         ):
             idle_for = current_time - self.state.last_activity_time
             if idle_for >= self.idle_inactivity_delay:
-                try:
-                    # These 2 functions return the latest available sensor data from the robot, but don't perform I/O synchronously.
-                    # Therefore, we accept calling them inside the control loop.
-                    _, current_antennas = self.current_robot.get_current_joint_positions()
-                    current_head_pose = self.current_robot.get_current_head_pose()
-
-                    self._breathing_active = True
-                    self.state.update_activity()
-
-                    breathing_move = BreathingMove(
-                        interpolation_start_pose=current_head_pose,
-                        interpolation_start_antennas=current_antennas,
-                        interpolation_duration=1.0,
-                    )
-                    self.move_queue.append(breathing_move)
-                    logger.debug("Started breathing after %.1fs of inactivity", idle_for)
-                except Exception as e:
-                    self._breathing_active = False
-                    logger.error("Failed to start breathing: %s", e)
+                current_head_pose, current_antennas, _ = self._primary_pose
+                self._breathing_active = True
+                self.state.update_activity()
+                breathing_move = BreathingMove(
+                    interpolation_start_pose=current_head_pose,
+                    interpolation_start_antennas=current_antennas,
+                    interpolation_duration=1.0,
+                )
+                self.move_queue.append(breathing_move)
+                logger.debug("Started breathing after %.1fs of inactivity", idle_for)
 
         if isinstance(self.state.current_move, BreathingMove) and self.move_queue:
             self.state.current_move = None
@@ -599,23 +563,13 @@ class MovementManager:
             primary_full_body_pose = (neutral_head_pose, (0.0, 0.0), 0.0)
             self.state.last_primary_pose = clone_full_body_pose(primary_full_body_pose)
 
-        # Speaking pauses tracking: hold the look-at anchor, overlay emotions on it, dance from neutral.
-        if self._track_anchor is not None:
-            head_pose, antennas, body_yaw = primary_full_body_pose
-            move = self.state.current_move
-            if move is None:
-                head_pose = self._track_anchor.copy()
-            elif isinstance(move, EmotionQueueMove):
-                head_pose = compose_world_offset(self._track_anchor, head_pose)
-            primary_full_body_pose = (head_pose, antennas, body_yaw)
-
         return primary_full_body_pose
 
     def _manage_listening_settle(self, current_time: float) -> None:
         """While listening with nothing playing, glide a pose left away from rest back to it, slowly."""
         if not self._is_listening or self.state.current_move is not None or self.move_queue:
             return
-        settle = SettleMove(self._last_commanded_pose)
+        settle = SettleMove(self._primary_pose)
         if settle.duration > 0:
             self.state.current_move = settle
             self.state.move_start_time = current_time
@@ -774,12 +728,6 @@ class MovementManager:
             self._thread = None
         logger.debug("Move worker stopped")
 
-        if self._head_tracking:
-            try:
-                self.current_robot.stop_head_tracking()
-            except Exception as e:
-                logger.warning("Failed to stop head tracking: %s", e)
-
         if not reset_to_neutral:
             return
 
@@ -843,6 +791,7 @@ class MovementManager:
 
         loop_count = 0
         prev_loop_start = self._now()
+        gaze_tick = prev_loop_start
         print_interval_loops = max(1, int(self.target_frequency * 2))
         freq_stats = self._freq_stats
 
@@ -862,6 +811,13 @@ class MovementManager:
 
             # 3) Build the primary full-body pose for this tick
             head, antennas, body_yaw = self._get_primary_pose(loop_start)
+            self._primary_pose = (head, antennas, body_yaw)
+
+            # 3b) Turn it toward where attention looks
+            with self._shared_state_lock:
+                gaze = self._shared_gaze
+            dt, gaze_tick = min(loop_start - gaze_tick, 0.1), loop_start
+            head, body_yaw = self._gaze_follower.apply(gaze, dt, head, body_yaw)
 
             # 4) Apply listening antenna freeze or blend-back
             antennas_cmd = self._calculate_blended_antennas(antennas)

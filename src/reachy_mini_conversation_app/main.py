@@ -132,6 +132,7 @@ def run(
     )
     from reachy_mini_conversation_app.settings_store import load_settings_into_runtime
     from reachy_mini_conversation_app.startup_settings import load_startup_settings_into_runtime
+    from reachy_mini_conversation_app.attention.settings import AttentionSettings
 
     logger = setup_logger(args.debug)
     logger.info("Starting Reachy Mini Conversation App")
@@ -155,7 +156,7 @@ def run(
             logger.warning("Failed to load startup settings: %s", e)
 
     # After the .env: what the user changed through the UI wins over it.
-    load_settings_into_runtime(instance_path)
+    stored_settings = load_settings_into_runtime(instance_path)
 
     logger.info(
         "Configured Hugging Face realtime backend, connection mode: %s",
@@ -165,6 +166,7 @@ def run(
     from reachy_mini_conversation_app.console import LocalStream
     from reachy_mini_conversation_app.rfid_routes import accessory_personality_on_reader
     from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
+    from reachy_mini_conversation_app.attention.controller import AttentionController
     from reachy_mini_conversation_app.conversation_handler import ConversationHandler
 
     if robot is None:
@@ -194,6 +196,7 @@ def run(
     app_lifecycle.wake_up_if_sleeping(robot, logger)
 
     movement_manager = MovementManager(current_robot=robot)
+    attention = AttentionController(robot, movement_manager, AttentionSettings.from_stored(stored_settings.attention))
 
     deps = ToolDependencies(
         reachy_mini=robot,
@@ -201,6 +204,7 @@ def run(
         instance_path=instance_path,
         # --no-camera is a hard off; otherwise the persisted vision.* switch decides.
         camera_enabled=not args.no_camera and config.CAMERA_ENABLED,
+        attention=attention,
     )
 
     def build_handler() -> ConversationHandler:
@@ -285,6 +289,7 @@ def run(
             except Exception as e:
                 logger.debug("Error disabling wobbling before sleep: %s", e)
 
+            attention.stop()
             movement_manager.stop(reset_to_neutral=False)
 
             try:
@@ -339,6 +344,7 @@ def run(
 
     # Each async service → its own thread/loop
     movement_manager.start()
+    attention.start()
     # Audio-reactive head motion is driven by the daemon's wobbler, which
     # taps the media pipeline at push_audio_sample. The console stream pushes
     # assistant audio through that pipeline directly.
@@ -382,6 +388,7 @@ def run(
         # the shutdown came from the voice go_to_sleep tool the robot is
         # already in the sleep pose; on a plain stop it stays awake and
         # the daemon returns it to neutral once the process exits.
+        attention.stop()
         movement_manager.stop(reset_to_neutral=False)
         try:
             robot.disable_wobbling()

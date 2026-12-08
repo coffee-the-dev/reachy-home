@@ -158,6 +158,10 @@ export const setGesturesEnabled = (enabled) => rpcCall("gestures.set_enabled", {
 /** level: "when_necessary", "when_sure", "when_unsure" or "every_sentence", calmest first. */
 export const setGesturesLevel = (level) => rpcCall("gestures.set_level", { level });
 
+export const getAttention = () => rpcCall("attention.get");
+/** Any subset of the attention settings; answers with all of them plus the current mode and detector state. */
+export const saveAttention = (settings) => rpcCall("attention.set", settings);
+
 export const listToolSpaces = () => rpcCall("tool_spaces.list");
 /** options, for a custom MCP server only: alias, token, allow_insecure_http. */
 export const addToolSpace = (slug, options = {}) =>

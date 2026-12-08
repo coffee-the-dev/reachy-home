@@ -46,6 +46,7 @@ class AppSettings:
     local_barge_in_enabled: bool | None = None
     gestures_enabled: bool | None = None
     gestures_level: str | None = None
+    attention: dict[str, Any] | None = None
 
 
 def _settings_path(instance_path: str | Path | None) -> Path | None:
@@ -108,6 +109,7 @@ def _read_unlocked(path: Path | None) -> AppSettings:
         local_barge_in_enabled=_flag(payload, "local_barge_in_enabled"),
         gestures_enabled=_flag(payload, "gestures_enabled"),
         gestures_level=normalize_gestures_level(payload.get("gestures_level")),
+        attention=payload["attention"] if isinstance(payload.get("attention"), dict) else None,
     )
 
 

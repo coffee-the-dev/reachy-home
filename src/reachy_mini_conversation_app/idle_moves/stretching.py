@@ -17,7 +17,7 @@ from reachy_mini_conversation_app.idle_moves.base import (
 class Stretching(PhasedMove):
     """The robot gathers down, extends, trembles, releases."""
 
-    PHASE_SOUNDS = {"crouch": None, "rise": "rising.wav", "tremble": "stretching.wav", "release": "release.wav"}
+    PHASE_SOUNDS = {"crouch": None, "rise": "rising.wav", "tremble": "tremble.wav", "release": "release.wav"}
     SILENT_PHASE_DURATIONS_S = {"crouch": 0.4}
 
     LOWER_PITCH_DEG = 20.0

@@ -54,6 +54,7 @@ from reachy_mini_conversation_app.settings_store import (
     load_settings_into_runtime,
 )
 from reachy_mini_conversation_app.language_routes import LanguageScope, register_language_methods
+from reachy_mini_conversation_app.attention_routes import register_attention_methods
 from reachy_mini_conversation_app.startup_settings import read_startup_settings, write_startup_settings
 from reachy_mini_conversation_app.tools.core_tools import ToolDependencies, initialize_tools
 from reachy_mini_conversation_app.nfc_daemon_client import NO_BOARD
@@ -887,6 +888,17 @@ class LocalStream:
                 )
             except Exception:
                 logger.exception("Failed to register vision methods; the camera switch will be unavailable")
+            if self._tool_deps.attention is not None:
+                try:
+                    register_attention_methods(
+                        rpc,
+                        self._tool_deps.attention,
+                        lambda values: self._save_settings(AppSettings(attention=values)),
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to register attention methods; the attention settings will be unavailable"
+                    )
 
         try:
             self._init_rfid_controller(rpc)
@@ -1152,6 +1164,8 @@ class LocalStream:
                 if not self._mic_muted:
                     await self.handler.receive(frame)
                     self._emit_level("user", frame[1])
+                    if self._tool_deps is not None and self._tool_deps.attention is not None:
+                        self._tool_deps.attention.hear(frame[1])
         finally:
             stop_reading.set()
             await asyncio.to_thread(reader.join)

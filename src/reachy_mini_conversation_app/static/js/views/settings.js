@@ -3,12 +3,14 @@
 import {
   applyVoice,
   describeError,
+  getAttention,
   getCurrentVoice,
   getStatus,
   listVoices,
   saveBackendConfig,
   saveVoice,
   saveSpeechConfig,
+  saveAttention,
   setGesturesEnabled,
   setGesturesLevel,
   untilReady,
@@ -42,6 +44,7 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
   const statusSection = buildStatusSection({ navigate });
   const speechSection = buildSpeechSection();
   const movementSection = buildMovementSection();
+  const attentionSection = buildAttentionSection();
   const developerSection = buildDeveloperSection();
 
   const view = h(
@@ -51,12 +54,13 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
       "header",
       { class: "view-header" },
       h("h1", { class: "view-title" }, "Settings"),
-      h("p", { class: "view-subtitle" }, "Connection, voice, speech behavior, movement, and runtime state for Reachy Mini.")
+      h("p", { class: "view-subtitle" }, "Connection, voice, speech behavior, movement, attention, and runtime state for Reachy Mini.")
     ),
     connectionSection.element,
     voiceSection.element,
     speechSection.element,
     movementSection.element,
+    attentionSection.element,
     statusSection.element,
     developerSection
   );
@@ -65,6 +69,7 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
   await Promise.all([
     refreshStatus({ statusSection, connectionSection, speechSection, movementSection, signal }),
     refreshVoices({ voiceSection, signal }),
+    refreshAttention({ attentionSection, signal }),
   ]);
 }
 
@@ -468,6 +473,103 @@ function buildMovementSection() {
   };
 }
 
+// One group per feature: its switch, then the settings that tune it (disabled while it is off).
+const ATTENTION_GROUPS = [
+  {
+    toggle: ["sound_turn_enabled", "Turn toward sounds", "Look toward whoever is talking, or toward a sudden noise. Uses the head's microphone array."],
+    fields: [["noise_threshold_dbfs", "Noise threshold (dBFS)", { min: -90, max: 0, step: 1 }]],
+  },
+  {
+    toggle: ["tracking_enabled", "Follow people", "Keep looking at a person or face the camera sees, turning the body when they move away, and keep turning the way they left."],
+    fields: [
+      ["detect_url", "Detect service", "text"],
+      ["detect_model", "Model", "text"],
+      ["detect_fps", "Frames per second", { min: 1, max: 30, step: 1 }],
+      ["min_confidence", "Minimum confidence", { min: 0.05, max: 0.95, step: 0.05 }],
+      ["search_s", "Search for someone who left (s)", { min: 0, max: 30, step: 0.5 }],
+    ],
+  },
+  {
+    toggle: ["idle_scan_enabled", "Idle scan", "After a quiet spell with nobody seen or heard, pan the body back and forth until someone shows up."],
+    fields: [
+      ["idle_scan_after_s", "Start after quiet (s)", { min: 5, max: 3600, step: 5 }],
+      ["idle_scan_range_deg", "Range (± degrees)", { min: 10, max: 150, step: 5 }],
+      ["idle_scan_speed_deg_s", "Speed (degrees/s)", { min: 2, max: 90, step: 1 }],
+    ],
+  },
+];
+
+const ATTENTION_MODES = { rest: "Resting", tracking: "Following someone", searching: "Searching", sound: "Turning to a sound", scanning: "Scanning" };
+
+function buildAttentionSection() {
+  const inputs = {};
+  const groups = ATTENTION_GROUPS.map(({ toggle: [name, label, hint], fields }) => {
+    const toggle = h("input", { type: "checkbox", name, disabled: "disabled" });
+    inputs[name] = toggle;
+    const row = h("div", { class: "settings-field-row" }, ...fields.map(([field, fieldLabel, spec]) => {
+      const input = spec === "text"
+        ? h("input", { type: "text", name: field, autocomplete: "off", class: "settings-input", disabled: "disabled" })
+        : h("input", { type: "number", name: field, inputmode: "decimal", class: "settings-input", disabled: "disabled", ...spec });
+      inputs[field] = input;
+      return h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, fieldLabel), input);
+    }));
+    const syncDisabled = () => fields.forEach(([field]) => { inputs[field].disabled = !toggle.checked; });
+    toggle.addEventListener("change", syncDisabled);
+    const toggleLabel = h("label", { class: "settings-toggle" }, toggle,
+      h("span", {}, h("strong", {}, label), h("span", { class: "settings-hint" }, hint)));
+    return { elements: [toggleLabel, row], syncDisabled };
+  });
+  const state = h("p", { class: "settings-hint" }, "");
+  const status = h("p", { class: "settings-status", role: "status", "aria-live": "polite" });
+  const submitButton = h("button", { type: "submit", class: "btn btn--primary", disabled: "disabled" }, "Save attention settings");
+  const form = h("form", { class: "settings-form" },
+    ...groups.flatMap((group) => group.elements), state,
+    h("div", { class: "settings-actions" }, submitButton), status);
+  const element = h("section", { class: "settings-section" }, h("h2", { class: "settings-section-title" }, "Attention"), form);
+
+  const show = (payload) => {
+    for (const [name, input] of Object.entries(inputs)) {
+      if (input.type === "checkbox") input.checked = Boolean(payload[name]);
+      else input.value = String(payload[name]);
+      input.disabled = false;
+    }
+    groups.forEach((group) => group.syncDisabled());
+    const sound = payload.sound_available ? "" : " · Microphone array unavailable";
+    state.textContent = `Now: ${ATTENTION_MODES[payload.mode] || payload.mode} · Detector ${payload.detector}${sound}`;
+    submitButton.disabled = false;
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitButton.disabled) return;
+    const values = {};
+    for (const [name, input] of Object.entries(inputs)) {
+      values[name] = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
+    }
+    submitButton.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    status.classList.remove("is-error");
+    status.textContent = "Saving…";
+    try {
+      show(await saveAttention(values));
+      status.textContent = "Saved. Applies right away.";
+    } catch (error) {
+      status.textContent = `Failed to save: ${describeError(error)}`;
+      status.classList.add("is-error");
+    } finally {
+      submitButton.disabled = false;
+      form.removeAttribute("aria-busy");
+    }
+  });
+  return {
+    element,
+    show,
+    showUnavailable(error) {
+      state.textContent = `Attention settings unavailable: ${describeError(error)}`;
+    },
+  };
+}
+
 function buildDeveloperSection() {
   const showLatencies = h("input", {
     type: "checkbox",
@@ -650,4 +752,13 @@ async function refreshVoices({ voiceSection, signal }) {
   }
   if (signal.aborted) return;
   voiceSection.setOptions(voices, current);
+}
+
+async function refreshAttention({ attentionSection, signal }) {
+  try {
+    const payload = await untilReady(getAttention, signal);
+    if (!signal.aborted) attentionSection.show(payload);
+  } catch (error) {
+    if (!signal.aborted) attentionSection.showUnavailable(error);
+  }
 }

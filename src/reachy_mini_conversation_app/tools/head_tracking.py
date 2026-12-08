@@ -8,11 +8,11 @@ logger = logging.getLogger(__name__)
 
 
 class HeadTracking(Tool):
-    """Enable or disable following the user's face with the head."""
+    """Start or stop following people the camera sees."""
 
     name = "head_tracking"
     description = (
-        "Enable or disable following the user's face with the head. "
+        "Start or stop following the user with the head and body. "
         "Use when asked to follow, keep looking at, or stop following the user."
     )
     needs_response = False
@@ -21,15 +21,17 @@ class HeadTracking(Tool):
         "properties": {
             "enabled": {
                 "type": "boolean",
-                "description": "True to start following the user's face, false to stop.",
+                "description": "True to start following the user, false to stop.",
             },
         },
         "required": ["enabled"],
     }
 
     async def __call__(self, deps: ToolDependencies, **kwargs: Any) -> Dict[str, Any]:
-        """Toggle head tracking."""
+        """Switch following on or off until the app restarts; Settings → Attention keeps the saved choice."""
         enabled = bool(kwargs.get("enabled", True))
         logger.info("Tool call: head_tracking enabled=%s", enabled)
-        deps.movement_manager.set_head_tracking(enabled)
+        if deps.attention is None:
+            return {"error": "attention is not running"}
+        deps.attention.set_tracking_enabled(enabled)
         return {"status": "following" if enabled else "stopped following"}
