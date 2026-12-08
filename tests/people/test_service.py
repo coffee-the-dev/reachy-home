@@ -32,13 +32,15 @@ class FakeServices:
         self.speakers: list[dict[str, Any]] = []
         self.faces: list[dict[str, Any]] = []
         self.faces_status = 200
+        self.unknown_score = 0.2
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Answer one request like the services do."""
         self.requests.append(request)
         path = request.url.path
         if path == "/v1/speakers/identify":
-            return httpx.Response(200, json={"speaker": self.speaker, "score": 0.8 if self.speaker else 0.2})
+            score = 0.8 if self.speaker else self.unknown_score
+            return httpx.Response(200, json={"speaker": self.speaker, "score": score})
         if path == "/v1/speakers" and request.method == "GET":
             return httpx.Response(200, json={"speakers": self.speakers})
         if path == "/v1/faces" and request.method == "GET":
@@ -117,16 +119,41 @@ async def test_the_speaker_is_announced_once_then_again_after_a_change_or_five_m
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_voice_is_reported_but_never_announced(harness: Harness) -> None:
-    """An unrecognised voice clears the current speaker and tells the page, but the model hears nothing."""
+async def test_a_clearly_different_voice_after_a_known_one_is_announced_once(harness: Harness) -> None:
+    """After a known speaker, a clearly unknown voice is announced once, so the model stops using the old name."""
     await harness.utterance()
     harness.services.speaker = None
     await harness.utterance()
+    await harness.utterance()
 
-    assert harness.told == ["The person speaking now is Alex."]
+    assert harness.told == [
+        "The person speaking now is Alex.",
+        "The person speaking now is not someone you recognise by voice; "
+        "do not assume they are who you were told about before.",
+    ]
     assert harness.people.speaker.name is None
     assert harness.speakers[-1] == {"name": None, "score": 0.2}
     assert harness.people.speaker_name() is None
+
+    harness.services.speaker = "Alex"
+    await harness.utterance()
+    assert harness.told[-1] == "The person speaking now is Alex."
+
+
+@pytest.mark.asyncio
+async def test_an_unsure_or_unprompted_unknown_voice_is_not_announced(harness: Harness) -> None:
+    """A near miss may be the known speaker heard badly, and with no one announced there is nothing to correct."""
+    harness.services.speaker = None
+    await harness.utterance()
+    assert harness.told == []
+
+    harness.services.speaker = "Alex"
+    await harness.utterance()
+    harness.services.speaker = None
+    harness.services.unknown_score = 0.55
+    await harness.utterance()
+    assert harness.told == ["The person speaking now is Alex."]
+    assert harness.people.speaker.name is None
 
 
 @pytest.mark.asyncio

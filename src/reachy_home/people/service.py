@@ -26,6 +26,9 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 MIN_ENROL_SECONDS, MAX_ENROL_SECONDS, DEFAULT_ENROL_SECONDS = 3.0, 15.0, 8.0
 # Someone already announced is announced again after this long, and a speaker older than this is not "current".
 REPEAT_AFTER_S = 300.0
+# A voice scoring under this against everyone enrolled is someone else. Between this and the service's own match
+# threshold it may be a known voice heard badly, so the model's idea of who is talking is left alone.
+OTHER_VOICE_BELOW = 0.4
 # Greeting someone on sight is decided here, not by the model: the same face held this long (an identity that
 # flickers is no arrival), a conversation silent this long, and once per person per cooldown.
 GREET_SEEN_FOR_S = 2.0
@@ -63,7 +66,7 @@ class People:
         self._identifying: asyncio.Task[None] | None = None
         self._enrolling: list[NDArray[np.int16]] | None = None
         self._enrol_rate = 0
-        self._announced: dict[str, tuple[str, float]] = {}
+        self._announced: dict[str, tuple[str | None, float]] = {}
         self._announce: Callable[[str], Awaitable[None]] | None = None
         self._greet: Callable[[str], Awaitable[None]] | None = None
         self._quiet_for: Callable[[], float] = lambda: 0.0
@@ -148,7 +151,7 @@ class People:
         text = f"[System event: {name} has just come up to you. Greet them by name, in one short, natural sentence.]"
         asyncio.run_coroutine_threadsafe(self._tell(text, respond=True), self._loop)
 
-    def _due(self, kind: str, name: str) -> bool:
+    def _due(self, kind: str, name: str | None) -> bool:
         """Whether to announce ``name`` as ``kind``: when it changed, or after the repeat interval."""
         now = self._clock()
         last = self._announced.get(kind)
@@ -190,6 +193,17 @@ class People:
             self._greeted[name] = self._clock()
             if self._due("voice", name):
                 await self._tell(f"The person speaking now is {name}.")
+        elif (
+            isinstance(score, (int, float))
+            and score < OTHER_VOICE_BELOW
+            and self._announced.get("voice", (None, 0.0))[0] is not None
+            and self._due("voice", None)
+        ):
+            # Otherwise the model goes on calling a new voice by the last name it was told.
+            await self._tell(
+                "The person speaking now is not someone you recognise by voice; "
+                "do not assume they are who you were told about before."
+            )
 
     async def list_people(self) -> dict[str, Any]:
         """Return everyone known by voice, face or memories, the current speaker and the services' health."""
