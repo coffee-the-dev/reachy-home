@@ -21,10 +21,11 @@ def _robot(doa: tuple[float, bool] | None) -> MagicMock:
     return robot
 
 
-def _movement(speaking: bool = False, playing_move: bool = False) -> MagicMock:
+def _movement(speaking: bool = False, playing_move: bool = False, listening: bool = True) -> MagicMock:
     movement = MagicMock()
     movement.is_speaking.return_value = speaking
     movement.is_playing_move.return_value = playing_move
+    movement.is_listening.return_value = listening
     movement.gaze_state.return_value = (0.0, 0.0, 0.0)
     return movement
 
@@ -78,6 +79,17 @@ def test_sounds_while_the_robot_moves_are_ignored_as_its_own_noise() -> None:
     assert "own motion" in state["sound"]["status"]
     assert state["robot_moving"] is True
     assert state["mode"] == "rest"
+
+
+def test_speech_flagged_only_by_the_mic_array_is_not_followed() -> None:
+    """In a quiet room the array flags its own noise as speech; without the voice detector agreeing, nothing turns."""
+    controller = AttentionController(_robot((0.0, True)), _movement(listening=False), SETTINGS)
+
+    state = _run_until(controller, lambda state: "voice detector" in state["sound"]["status"])
+
+    assert "voice detector" in state["sound"]["status"]
+    assert state["mode"] == "rest"
+    assert state["sound"]["last"] is None
 
 
 def test_a_thrashing_body_trips_the_guard_and_holds_still() -> None:

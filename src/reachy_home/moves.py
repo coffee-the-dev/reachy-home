@@ -381,6 +381,11 @@ class MovementManager:
         with self._shared_state_lock:
             return self._shared_is_speaking
 
+    def is_listening(self) -> bool:
+        """Return whether the conversation's voice detector hears the user speaking."""
+        with self._shared_state_lock:
+            return self._shared_is_listening
+
     def is_playing_move(self) -> bool:
         """Return whether a move other than breathing or settling is playing: an emotion, a dance, an idle move."""
         with self._shared_state_lock:

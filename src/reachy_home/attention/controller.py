@@ -231,10 +231,15 @@ class AttentionController:
         self._doa = (angle, speech, yaw, now)
 
         loud = now - self._loud_at <= _LOUD_FOR_S
-        if not (speech or loud):
-            self._sound_status = "quiet"
+        # The array flags its own fan and motor noise as speech, from a direction fixed to the head: following that
+        # spins the robot. It only places speech the conversation's voice detector also hears.
+        voiced = speech and self._movement_manager.is_listening()
+        if not (voiced or loud):
+            self._sound_status = (
+                "quiet; the mic array flags speech the voice detector does not hear" if speech else "quiet"
+            )
             return None
-        trigger = "speech" if speech else "noise"
+        trigger = "speech" if voiced else "noise"
         if not settings.sound_turn_enabled:
             self._sound_status = f"heard {trigger}; turning toward sounds is off"
             return None
