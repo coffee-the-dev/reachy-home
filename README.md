@@ -159,6 +159,8 @@ HF_REALTIME_CONNECTION_MODE=local
 HF_REALTIME_WS_URL=ws://127.0.0.1:8765/v1/realtime
 ```
 
+For a backend that supports `conversation.item.truncate`, append `?intent=conversation` to the WebSocket URL. This requests 16 kHz PCM and reports where the player stopped on interruption, excluding buffered audio. The position uses the SDK playback schedule, not a hardware timestamp.
+
 Run your own Hugging Face backend on your laptop and connect to it from Reachy Mini Wireless over the same Wi-Fi network:
 
 ```env

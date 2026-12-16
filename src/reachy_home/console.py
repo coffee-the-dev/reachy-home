@@ -1250,6 +1250,7 @@ class LocalStream:
                 retained_outputs.append(output)
             else:
                 self.handler.playback_frame_epochs.pop(id(output[1]), None)
+                self.handler.playback_frame_items.pop(id(output[1]), None)
         for output in retained_outputs:
             queue.put_nowait(output)
 
@@ -1293,8 +1294,9 @@ class LocalStream:
         sample_rate: int,
         audio_data: Any,
         playback_epoch: int,
+        item_id: str | None = None,
     ) -> None:
-        """Submit one assistant audio frame to the SDK player."""
+        """Submit one assistant audio frame of an item to the SDK player, noting when it plays."""
         # Skip empty audio frames
         if audio_data.size == 0:
             return
@@ -1330,6 +1332,7 @@ class LocalStream:
                 chunk = audio_frame[offset : offset + chunk_samples] * handler.playback_gain
                 self._robot.media.push_audio_sample(chunk)
                 self._emit_level("assistant", chunk)
+                handler.mark_audio_played(item_id, self._playback_clock, chunk.size / sample_rate)
                 self._playback_clock += chunk.size / sample_rate
                 handler.playback_until = self._playback_clock + 0.1
         else:
@@ -1340,7 +1343,9 @@ class LocalStream:
             self._robot.media.push_audio_sample(audio_frame)
             self._emit_level("assistant", audio_frame)
             # Frames arrive faster than they play and the SDK queues them back to back.
-            self._playback_clock = max(self._playback_clock, time.monotonic()) + audio_frame.size / sample_rate
+            starts_at = max(self._playback_clock, time.monotonic())
+            handler.mark_audio_played(item_id, starts_at, audio_frame.size / sample_rate)
+            self._playback_clock = starts_at + audio_frame.size / sample_rate
             handler.playback_until = self._playback_clock + 0.1
 
     async def play_loop(self) -> None:
@@ -1366,9 +1371,10 @@ class LocalStream:
             elif isinstance(handler_output, tuple):
                 sample_rate, audio_data = handler_output
                 playback_epoch = handler.playback_frame_epochs.pop(id(audio_data), playback_epoch)
+                item_id = handler.playback_frame_items.pop(id(audio_data), None)
                 if handler is not self.handler or playback_epoch != handler.playback_epoch:
                     continue
-                await self._play_audio_frame(handler, sample_rate, audio_data, playback_epoch)
+                await self._play_audio_frame(handler, sample_rate, audio_data, playback_epoch, item_id)
                 # Counted until submitted, so a frame in hand still reads as speech in progress.
                 # A flush has already zeroed the count; the frames counted since are not this one.
                 if playback_epoch == handler.playback_epoch:

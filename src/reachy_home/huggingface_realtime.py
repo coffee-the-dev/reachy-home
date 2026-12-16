@@ -83,6 +83,8 @@ _RESPONSE_DONE_TIMEOUT: Final[float] = 30.0
 _RESPONSE_REJECTION_RETRY_DELAY: Final[float] = 0.5
 # A microphone frame that cannot be sent for this long means a dead link.
 AUDIO_SEND_TIMEOUT_S: Final[float] = 5.0
+# Marks the event_id of our audio truncations, so the server's errors about them are told apart from the rest.
+TRUNCATE_EVENT_PREFIX: Final[str] = "truncate_"
 # Sent with every camera picture. Alone, a picture reads as "describe this": the model captioned the room or took
 # another picture instead of answering. Worded to stay true once the backend drops old pictures from the history.
 CAMERA_PICTURE_NOTE: Final[str] = (
@@ -120,16 +122,16 @@ def to_realtime_tools_config(tool_specs: list[ToolSpec]) -> RealtimeToolsConfigP
     return realtime_tools
 
 
-class HFNativeRateAudioPCM(TypedDict):
-    """Hugging Face extension for native-rate PCM audio."""
+class HFAudioPCM(TypedDict):
+    """PCM audio format: a numeric rate, or the Hugging Face extension rate None for the backend's native rate."""
 
     type: Literal["audio/pcm"]
-    rate: None
+    rate: int | None
 
 
-def _native_rate_audio_pcm() -> HFNativeRateAudioPCM:
-    """Return the Hugging Face native-rate PCM config."""
-    return {"type": "audio/pcm", "rate": None}
+def _pcm_audio_format(rate: int | None) -> HFAudioPCM:
+    """Return the PCM audio format config for `rate`."""
+    return {"type": "audio/pcm", "rate": rate}
 
 
 def _abort_realtime_connection(connection: Any) -> None:
@@ -425,6 +427,11 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         self._local_audio_at = None
         self._set_listening(local=False, server=False)
 
+    @property
+    def _conversation_intent(self) -> bool:
+        """Whether the server is a conversation-intent one (Tessera live): explicit rates, audio truncation."""
+        return self._realtime_connect_query.get("intent") == "conversation"
+
     async def _interrupt_playback(
         self, *, audio_response_id: str | None = None, cancel_response_id: str | None = None
     ) -> None:
@@ -437,6 +444,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         if self._playback_interrupted:
             return
         self._playback_interrupted = True
+        truncations = self.take_audio_truncations(time.monotonic())
         self.playback_gain = 0.0
         self._report_vad()
         self.deps.movement_manager.set_speaking(False)
@@ -455,8 +463,16 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 and self.connection is not None
             ):
                 await self.connection.response.cancel(response_id=cancel_response_id)
+            if self.connection is not None and self._conversation_intent:
+                for item_id, content_index, audio_end_ms in truncations:
+                    await self.connection.conversation.item.truncate(
+                        item_id=item_id,
+                        content_index=content_index,
+                        audio_end_ms=audio_end_ms,
+                        event_id=f"{TRUNCATE_EVENT_PREFIX}{uuid.uuid4().hex}",
+                    )
         except (ConnectionClosed, httpx.HTTPError, OSError) as exc:
-            logger.warning("Failed to cancel locally interrupted response: %s", exc)
+            logger.warning("Failed to cancel or truncate the interrupted response: %s", exc)
         finally:
             if self._clear_queue is not None:
                 await self._clear_queue()
@@ -530,6 +546,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             )
         return fallback
 
+    def _audio_format(self) -> HFAudioPCM:
+        """Return the wire format: 16 kHz for conversation-intent servers (their default is 24 kHz), else native."""
+        return _pcm_audio_format(self.SAMPLE_RATE if self._conversation_intent else None)
+
     def _get_session_config(self, tool_specs: list[ToolSpec]) -> RealtimeSessionCreateRequestParam:
         """Return the Hugging Face OpenAI-compatible session config."""
         return RealtimeSessionCreateRequestParam(
@@ -537,9 +557,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             instructions=get_session_instructions(self.instance_path),
             audio=RealtimeAudioConfigParam(
                 input=RealtimeAudioConfigInputParam(
-                    # The OpenAI SDK type only includes 24 kHz PCM, but the HF
-                    # compatible server uses rate=None for native 16 kHz mode.
-                    format=_native_rate_audio_pcm(),  # type: ignore[typeddict-item]
+                    # The OpenAI SDK type only includes 24 kHz PCM, but the HF compatible
+                    # server uses rate=None for native 16 kHz mode, and a conversation-intent one takes 16000.
+                    format=self._audio_format(),  # type: ignore[typeddict-item]
                     transcription=AudioTranscriptionParam(
                         model="gpt-4o-transcribe",
                         language=get_session_language(),
@@ -547,7 +567,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                     turn_detection=ServerVad(type="server_vad", interrupt_response=True),
                 ),
                 output=RealtimeAudioConfigOutputParam(
-                    format=_native_rate_audio_pcm(),  # type: ignore[typeddict-item]
+                    format=self._audio_format(),  # type: ignore[typeddict-item]
                     voice=self.get_current_voice(),
                 ),
             ),
@@ -1334,6 +1354,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             self._active_response_id = None
             self._audio_response_id = None
             self._discarded_response_ids.clear()
+            self.audio_items.clear()
             self._playback_interrupted = False
             try:
                 self._connected_event.set()
@@ -1511,6 +1532,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         self._audio_response_id = event.response_id
                         decoded_pcm_bytes = base64.b64decode(event.delta)
                         decoded_pcm = np.frombuffer(decoded_pcm_bytes, dtype=np.int16).reshape(1, -1)
+                        if self._conversation_intent:
+                            self.track_audio_item(
+                                event.item_id, event.content_index, decoded_pcm, decoded_pcm.size / self.SAMPLE_RATE
+                            )
                         self._mark_activity("assistant_audio_delta")
                         now = asyncio.get_running_loop().time()
                         if self._nfc_transition:
@@ -1595,6 +1620,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                     # server error
                     if event.type == "error":
                         err = getattr(event, "error", None)
+                        if str(getattr(err, "event_id", "")).startswith(TRUNCATE_EVENT_PREFIX):
+                            # The item was already gone or shorter on the server: nothing to tell the user.
+                            logger.warning("Audio truncation rejected: %s", getattr(err, "message", err))
+                            continue
                         msg = getattr(err, "message", str(err) if err else "unknown error")
                         code = getattr(err, "code", "") or getattr(err, "type", "")
 

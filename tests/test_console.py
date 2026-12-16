@@ -1089,6 +1089,36 @@ async def test_play_loop_pushes_mono_audio_as_float32() -> None:
 
 
 @pytest.mark.asyncio
+async def test_play_loop_reports_when_each_item_plays() -> None:
+    """A frame of an assistant item is reported with the time it starts playing and its duration, queued frames back to back."""
+    robot = _audio_robot(push_audio_sample=MagicMock())
+    handler = MagicMock()
+    handler.playback_ready = asyncio.Event()
+    handler.playback_ready.set()
+    stream = LocalStream(handler, robot)
+    handler.paced_playback = False
+    handler.playback_frame_epochs = {}
+    frames = [np.zeros(8000, dtype=np.int16), np.zeros(16000, dtype=np.int16)]
+    handler.playback_frame_items = {id(frame): "item-1" for frame in frames}
+    handler.playback_pending_frames = 2
+    queued = [(16000, frame) for frame in frames]
+
+    async def emit() -> Any:
+        if len(queued) == 1:
+            stream._stop_event.set()
+        return queued.pop(0)
+
+    handler.emit = emit
+
+    await stream.play_loop()
+
+    (first, second) = handler.mark_audio_played.call_args_list
+    assert first.args[0] == second.args[0] == "item-1"
+    assert (first.args[2], second.args[2]) == (0.5, 1.0)
+    assert second.args[1] == pytest.approx(first.args[1] + 0.5)
+
+
+@pytest.mark.asyncio
 async def test_play_loop_downmixes_stereo_before_pushing() -> None:
     """A stereo frame is reduced to a single mono channel before playback."""
     robot = _audio_robot(push_audio_sample=MagicMock())

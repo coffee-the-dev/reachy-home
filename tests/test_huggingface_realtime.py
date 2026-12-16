@@ -409,6 +409,8 @@ class _FakeEvent:
             fields.setdefault("response", SimpleNamespace(id="response-1", metadata=None))
         if event_type.startswith("response.output_audio"):
             fields.setdefault("response_id", "response-1")
+            fields.setdefault("item_id", "item-1")
+            fields.setdefault("content_index", 0)
         self.__dict__.update(fields)
 
 
@@ -1037,6 +1039,85 @@ async def test_run_session_decodes_audio_delta(monkeypatch: Any) -> None:
     rate, array = frames[0]
     assert rate == handler.SAMPLE_RATE
     np.testing.assert_array_equal(array.reshape(-1), pcm)
+
+
+def _interrupting_handler(intent: str | None) -> HuggingFaceRealtimeHandler:
+    """Build a handler mid-reply: 1 s of item-1 received, 0.5 s of it played from t=99 s to t=100.8 s, with a fake connection."""
+    handler = _plain_handler()
+    if intent is not None:
+        handler._realtime_connect_query = {"intent": intent}
+    handler.connection = MagicMock()
+    handler.connection.response.cancel = AsyncMock()
+    handler.connection.conversation.item.truncate = AsyncMock()
+    handler._clear_queue = AsyncMock()
+    frame = np.zeros((1, handler.SAMPLE_RATE), dtype=np.int16)
+    handler.track_audio_item("item-1", 0, frame, 1.0)
+    handler.mark_audio_played("item-1", 99.0, 0.2)
+    handler.mark_audio_played("item-1", 99.2, 0.2)
+    handler.mark_audio_played("item-1", 100.5, 0.3)  # after a gap
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_interruption_truncates_the_item_to_what_was_played(monkeypatch: Any) -> None:
+    """Only the audio the player had reached by the interruption counts as heard; the rest is flushed."""
+    handler = _interrupting_handler("conversation")
+    monkeypatch.setattr(hf_mod.time, "monotonic", lambda: 100.6)
+
+    await handler._interrupt_playback()
+
+    truncate = handler.connection.conversation.item.truncate
+    truncate.assert_awaited_once()
+    kwargs = truncate.await_args.kwargs
+    assert (kwargs["item_id"], kwargs["content_index"]) == ("item-1", 0)
+    assert kwargs["audio_end_ms"] == pytest.approx(500, abs=1)
+    assert kwargs["event_id"].startswith(hf_mod.TRUNCATE_EVENT_PREFIX)
+    handler._clear_queue.assert_awaited_once()
+    assert not handler.audio_items
+
+
+@pytest.mark.asyncio
+async def test_interruption_leaves_fully_played_and_other_backends_items_alone(monkeypatch: Any) -> None:
+    """A reply heard to its end has nothing to truncate; backends without the conversation intent get no truncation."""
+    monkeypatch.setattr(hf_mod.time, "monotonic", lambda: 200.0)
+    finished = _interrupting_handler("conversation")
+    finished.mark_audio_played("item-1", 100.8, 0.5)
+    await finished._interrupt_playback()
+    finished.connection.conversation.item.truncate.assert_not_awaited()
+
+    other = _interrupting_handler(None)
+    await other._interrupt_playback()
+    other.connection.conversation.item.truncate.assert_not_awaited()
+    other._clear_queue.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_session_hides_rejected_truncation_errors(monkeypatch: Any) -> None:
+    """A server error about our truncation (a stale item) is logged, not shown as an assistant message."""
+    handler = _session_handler(
+        monkeypatch,
+        (
+            _FakeEvent(
+                "error", error=SimpleNamespace(message="item gone", code="item_not_found", event_id="truncate_1")
+            ),
+            _FakeEvent("error", error=SimpleNamespace(message="boom", code="server_error", event_id="other")),
+        ),
+    )
+
+    await handler._run_realtime_session()
+
+    assert _messages(_drain(handler)) == [{"role": "assistant", "content": "[error] boom"}]
+
+
+def test_conversation_intent_asks_for_explicit_16khz_audio() -> None:
+    """The conversation-intent server defaults to 24 kHz, so it is told 16000; other servers keep the native rate."""
+    handler = _plain_handler()
+    for audio in ("input", "output"):
+        assert handler._get_session_config([])["audio"][audio]["format"]["rate"] is None
+    handler._realtime_connect_query = {"intent": "conversation"}
+    session = handler._get_session_config([])
+    assert session["audio"]["input"]["format"]["rate"] == 16000
+    assert session["audio"]["output"]["format"]["rate"] == 16000
 
 
 @pytest.mark.asyncio

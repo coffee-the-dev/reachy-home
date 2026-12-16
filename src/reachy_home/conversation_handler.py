@@ -5,6 +5,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from typing import ClassVar, TypeAlias, TypedDict
+from dataclasses import field, dataclass
 from collections.abc import Callable
 
 import numpy as np
@@ -39,6 +40,15 @@ class VADStatus(TypedDict):
     playback_gain: float
 
 
+@dataclass
+class AudioItem:
+    """One assistant audio item: seconds received, and the monotonic spans the player gave it."""
+
+    content_index: int
+    received_s: float = 0.0
+    spans: list[list[float]] = field(default_factory=list)
+
+
 class ConversationHandler(AsyncStreamHandler, ABC):
     """Shared app handler contract and idle behavior for realtime conversation backends."""
 
@@ -64,11 +74,47 @@ class ConversationHandler(AsyncStreamHandler, ABC):
         self.playback_frame_epochs: dict[int, int] = {}
         self.playback_until = 0.0
         self.playback_pending_frames = 0
+        self.playback_frame_items: dict[int, str] = {}  # id(frame) -> item_id, like playback_frame_epochs
+        self.audio_items: dict[str, AudioItem] = {}
         self.playback_ready = asyncio.Event()
         self.playback_ready.set()
         self.last_activity_time = time.monotonic()
         self.last_idle_behavior_time = self.last_activity_time
         self.idle_behavior_delay_s = random.uniform(*self.IDLE_BEHAVIOR_DELAY_RANGE_S)
+
+    def track_audio_item(self, item_id: str, content_index: int, frame: NDArray[np.int16], seconds: float) -> None:
+        """Note a frame received for an assistant audio item, to be queued for playback."""
+        item = self.audio_items.get(item_id)
+        if item is None:
+            now = time.monotonic()
+            for key, previous in list(self.audio_items.items()):
+                if previous.spans and previous.spans[-1][1] <= now:
+                    submitted = sum(end - start for start, end in previous.spans)
+                    if submitted >= previous.received_s - 0.001:
+                        del self.audio_items[key]
+            item = self.audio_items[item_id] = AudioItem(content_index)
+        item.received_s += seconds
+        self.playback_frame_items[id(frame)] = item_id
+
+    def mark_audio_played(self, item_id: str | None, start_at: float, seconds: float) -> None:
+        """Note that the player plays `seconds` of an item from the monotonic time `start_at`."""
+        item = self.audio_items.get(item_id) if item_id is not None else None
+        if item is None:
+            return
+        if item.spans and start_at <= item.spans[-1][1]:
+            item.spans[-1][1] = max(item.spans[-1][1], start_at + seconds)
+        else:
+            item.spans.append([start_at, start_at + seconds])
+
+    def take_audio_truncations(self, at: float) -> list[tuple[str, int, int]]:
+        """Take (item_id, content_index, audio_end_ms) of each item not heard to its end by `at`; forgets all items."""
+        truncations = []
+        for item_id, item in self.audio_items.items():
+            heard_s = sum(max(0.0, min(end, at) - start) for start, end in item.spans)
+            if heard_s < item.received_s - 0.001:
+                truncations.append((item_id, item.content_index, int(heard_s * 1000)))
+        self.audio_items.clear()
+        return truncations
 
     def set_activity_observer(self, observer: Callable[[str], None] | None) -> None:
         """Attach or detach an activity observer. Pass None to clear."""
