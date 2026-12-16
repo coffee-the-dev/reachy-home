@@ -99,9 +99,22 @@ def test_voices_are_listed_beside_the_direct_backend(monkeypatch: pytest.MonkeyP
     answers: list[httpx.Response] = [
         httpx.Response(200, json={"voices": ["brian", "default", "pip", "zoe"]}),
         httpx.Response(503),
+        httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "voices": [
+                    {"name": "ada", "text": "hi", "frames": 10, "sample_rate": 44100},
+                    {"name": "default"},
+                    {"text": "nameless"},
+                    "brian",
+                ],
+            },
+        ),
     ]
 
-    def get(url: str, **_kwargs: object) -> httpx.Response:
+    def get(url: str, **kwargs: object) -> httpx.Response:
+        assert kwargs["headers"] == ({"Authorization": "Bearer local-key"} if len(requested) == 2 else {})
         requested.append(url)
         response = answers.pop(0)
         response.request = httpx.Request("GET", url)
@@ -109,6 +122,7 @@ def test_voices_are_listed_beside_the_direct_backend(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(config.httpx, "get", get)
     monkeypatch.setattr(config, "_live_voices", [])
+    monkeypatch.setattr(config.config, "HF_TOKEN", "local-key")
     monkeypatch.setattr(config.config, "HF_REALTIME_CONNECTION_MODE", "local")
     monkeypatch.setattr(config.config, "HF_REALTIME_WS_URL", "ws://backend.lan:80/v1/realtime")
 
@@ -116,6 +130,12 @@ def test_voices_are_listed_beside_the_direct_backend(monkeypatch: pytest.MonkeyP
     assert config.refresh_available_voices() == ["brian", "pip", "zoe"]
     assert requested == ["http://backend.lan:80/v1/audio/voices"] * 2
 
+    monkeypatch.setattr(
+        config.config, "HF_REALTIME_WS_URL", "wss://edge.example/tessera/v1/realtime?intent=conversation"
+    )
+    assert config.refresh_available_voices() == ["ada", "brian"]
+    assert requested[-1] == "https://edge.example/tessera/v1/audio/voices"
+
     monkeypatch.setattr(config.config, "HF_REALTIME_CONNECTION_MODE", "deployed")
     config.refresh_available_voices()
-    assert len(requested) == 2
+    assert len(requested) == 3

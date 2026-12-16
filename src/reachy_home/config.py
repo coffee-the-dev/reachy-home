@@ -577,9 +577,13 @@ def refresh_available_voices(timeout: float = 5.0) -> list[str]:
     if ws_url is None or normalize_hf_connection_mode(config.HF_REALTIME_CONNECTION_MODE) != HF_LOCAL_CONNECTION_MODE:
         return get_available_voices()
     try:
-        response = httpx.get(f"{parse_hf_realtime_url(ws_url).base_url}/audio/voices", timeout=timeout)
+        endpoint = parse_hf_realtime_url(ws_url)
+        token = (config.HF_TOKEN or "").strip() if endpoint.connect_query.get("intent") == "conversation" else ""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = httpx.get(f"{endpoint.base_url}/audio/voices", headers=headers, timeout=timeout)
         response.raise_for_status()
-        voices = [v for v in response.json()["voices"] if isinstance(v, str) and v not in _UNLISTED_VOICES]
+        names = (v.get("name") if isinstance(v, dict) else v for v in response.json()["voices"])
+        voices = [v for v in names if isinstance(v, str) and v.strip() and v not in _UNLISTED_VOICES]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         logger.warning("Could not list the voices of the backend at %s: %s", ws_url, e)
     else:
