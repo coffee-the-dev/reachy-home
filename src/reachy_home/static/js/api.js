@@ -146,6 +146,28 @@ export const setMicMuted = (muted) => rpcCall("conversation.mic", { muted });
 export const getQuietMode = () => rpcCall("quiet.get");
 export const setQuietMode = (enabled) => rpcCall("quiet.set", { enabled });
 
+export const getWakeWord = () => rpcCall("wake.get");
+/** Save wake word settings (may download an openWakeWord ONNX model on first use). */
+export const saveWakeWord = (settings) =>
+  rpcCall("wake.set", settings, { timeoutMs: TOOL_SPACE_TIMEOUT_MS });
+export const wakeNow = () => rpcCall("wake.wake");
+export const standbyNow = () => rpcCall("wake.standby");
+export const deleteWakeWordModel = (model) => rpcCall("wake.delete_model", { model });
+export async function uploadWakeWordModel(file) {
+  const response = await fetch(`/api/wake-word/models?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(body?.detail || `Upload failed (${response.status})`);
+    error.body = body;
+    throw error;
+  }
+  return body;
+}
+
 export const listVoices = () => rpcCall("voices.list");
 export const getCurrentVoice = () => rpcCall("voices.current");
 export const applyVoice = (voice) => rpcCall("voices.apply", { voice });

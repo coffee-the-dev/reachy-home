@@ -30,6 +30,7 @@ Home companion app for the Reachy Mini robot, forked from Pollen's [conversation
 - [Attention](#attention)
 - [People](#people)
 - [Quiet mode](#quiet-mode)
+- [Wake word](#wake-word)
 - [Advanced features](#advanced-features)
 - [Contributing](#contributing)
 - [License](#license)
@@ -121,6 +122,11 @@ Copy `.env.example` to `.env` when you want to point Hugging Face at your own lo
 | `REACHY_MINI_MEMORY_ENABLED` | Long-term memory. When `false`, remembered facts stay on disk but are not injected into the prompt, and the `remember` / `forget` tools decline. Defaults to `true`. |
 | `IDENTITY_URL` | Base URL of the voice (speaker-id) and face recognition services used by [People](#people). Defaults to `https://gateway.example.com`, which needs no key. |
 | `REACHY_MINI_CAMERA_ENABLED` | Camera tool. `--no-camera` forces it off regardless. Defaults to `true`. |
+| `WAKE_WORD_ENABLED` | Require a wake word before sending microphone audio to the conversation. Defaults to `false`. Editable live in **Settings → Wake word**; see [Wake word](#wake-word). |
+| `WAKE_WORD_MODEL` | Built-in openWakeWord model (`hey_jarvis`, `alexa`, `hey_mycroft`, `hey_rhasspy`) or custom `.onnx` model name in `<instance>/wake_words/`. Defaults to `hey_jarvis`. |
+| `WAKE_WORD_THRESHOLD` | Wake word classifier threshold (`0.05`–`0.99`). Defaults to `0.5`. |
+| `WAKE_WORD_WINDOW_S` | Seconds of quiet after speech or playback before returning to standby (`0`–`600`). Defaults to `20`. |
+| `WAKE_WORD_COOLDOWN_S` | Minimum seconds between consecutive wake triggers (`0`–`10`). Defaults to `1.5`. |
 
 These variables are the starting value. What you change through the settings UI
 (or from the mobile app) is written to `settings.json` in the instance directory
@@ -313,6 +319,14 @@ Quiet mode stops the robot hearing and answering until someone says **"Reachy, d
 While quiet, the conversation's gateway gets silence instead of the microphone, so nothing said reaches the model's context or the transcript, and nothing is answered. Words still being transcribed from just before are dropped, any reply is cancelled before it plays and its tool calls skipped, and no voice is identified or kept. Greetings, "who is here" notes and idle prompts are held back too. Attention keeps following people and sounds.
 
 To hear the wake phrase, each utterance (local speech detection, at least a second of speech) is sent to the speech recogniser at `IDENTITY_URL` (`POST /v1/audio/transcriptions`, model `Qwen/Qwen3-ASR-1.7B`) and thrown away unless it is the phrase. The name is matched however it is misheard (Richie, Ricci, Ricky, Rechie, Reggie, Vicky…), with or without "Mini", "hey" or "please". When it is heard, or the switch is turned off, the robot says it is back. Without local speech detection the phrase cannot be heard; use the switch.
+
+## Wake word
+
+Wake word mode keeps microphone audio out of the realtime conversation until the robot hears a configured wake word, so Reachy does not answer background chatter. Configure it live in **Settings → Wake word** (`wake.get`, `wake.set`, `wake.wake`, `wake.standby`, `wake.delete_model`, and `wake.changed` pushes over `/rpc`, persisted in `settings.json`) or set starting defaults via `WAKE_WORD_*` environment variables.
+
+- **On-device openWakeWord via ONNX Runtime.** Detection runs locally on CPU using `onnxruntime` (no extra dependencies), downloading and caching openWakeWord's `v0.5.1` feature models (`melspectrogram.onnx`, `embedding_model.onnx`) and the selected wake word `.onnx` model on first use with SHA-256 verification under `HF_HOME/assets`.
+- **Built-in and custom `.onnx` models.** Ships with `hey_jarvis`, `alexa`, `hey_mycroft`, and `hey_rhasspy`. Custom openWakeWord-trained `.onnx` files can be uploaded in **Settings → Wake word → Custom openWakeWord models** (`POST /api/wake-word/models?filename=<name>.onnx`) or placed in `<instance_path>/wake_words/`.
+- **Standby, pre-roll, and follow-up window.** When enabled, Reachy starts silently in standby (skipping the startup greeting). Attention, idle moves, and sight greetings stay active; proactive replies such as sight greetings open the follow-up window so a greeted person can answer naturally. When the wake word triggers, the last 1.2 s of standby audio is flushed to the conversation so both bare wake calls and single-breath commands work, and the mic stays open until `window_s` seconds of quiet return Reachy to standby. Quiet mode takes precedence over wake word mode.
 
 ## Advanced features
 

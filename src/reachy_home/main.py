@@ -166,6 +166,7 @@ def run(
 
     from reachy_home.quiet import QuietMode
     from reachy_home.console import LocalStream
+    from reachy_home.wake_word import WakeWordSettings, WakeWordController
     from reachy_home.rfid_routes import accessory_personality_on_reader
     from reachy_home.people.client import IdentityClient
     from reachy_home.people.service import People
@@ -209,6 +210,11 @@ def run(
     # Before the tools load: the accessory-personality tool reads the voice list into its schema on import.
     refresh_available_voices(timeout=3.0)
 
+    wake_word = WakeWordController(
+        WakeWordSettings.from_stored(stored_settings.wake_word),
+        instance_path=instance_path,
+    )
+
     deps = ToolDependencies(
         reachy_mini=robot,
         movement_manager=movement_manager,
@@ -218,6 +224,7 @@ def run(
         attention=attention,
         people=people,
         quiet=QuietMode(identity.transcribe),
+        wake_word=wake_word,
     )
 
     def build_handler() -> ConversationHandler:

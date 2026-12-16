@@ -16,10 +16,12 @@ from fastapi.testclient import TestClient
 
 from reachy_mini.io.jsonrpc import JsonRpcError
 import reachy_home.console as console_mod
+import reachy_home.wake_word.openwakeword as oww_mod
 from reachy_home.quiet import QuietMode
 from reachy_home.config import HF_AVAILABLE_VOICES, config
 from reachy_home.console import LocalStream
 from reachy_home.streaming import AdditionalOutputs
+from reachy_home.wake_word import WakeWordSettings, WakeWordController
 from reachy_home.idle_moves import IDLE_MOVE_NAMES
 from reachy_home.rfid_routes import RfidController
 from reachy_home.activity_log import activity
@@ -63,7 +65,10 @@ def _rpc_call(app: FastAPI, method: str, params: Any = None) -> dict[str, Any]:
     """Send one JSON-RPC request over /rpc and return the response envelope."""
     with TestClient(app).websocket_connect("/rpc") as ws:
         ws.send_json({"jsonrpc": "2.0", "id": "1", "method": method, "params": params or {}})
-        return ws.receive_json()
+        while True:
+            message: dict[str, Any] = ws.receive_json()
+            if message.get("id") == "1":
+                return message
 
 
 async def _wait_until(predicate: Any, timeout: float = 1.0) -> None:
@@ -1950,3 +1955,60 @@ def test_tool_calls_and_quiet_mode_show_in_the_conversation() -> None:
     assert notes == [("tool", 'camera {"question": "what is this?"}'), ("quiet", "quiet mode on (the page)")]
     assert _rpc_call(app, "quiet.get")["result"] == {"enabled": True}
     assert "error" in _rpc_call(app, "quiet.set", {"enabled": "yes"})
+
+
+def test_wake_word_rpc_settings_persistence_and_model_upload(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """wake.* RPC configures wake word live, persists settings.json, and validates uploaded .onnx models."""
+    app = FastAPI()
+    wake_word = WakeWordController(
+        WakeWordSettings(enabled=False),
+        instance_path=tmp_path,
+        detector_factory=lambda _s, _d: MagicMock(last_score=0.0),
+    )
+    handler = MagicMock()
+    handler._is_connected.return_value = False
+    tool_deps = ToolDependencies(reachy_mini=MagicMock(), movement_manager=MagicMock(), wake_word=wake_word)
+    stream = LocalStream(handler, _rpc_robot(), settings_app=app, instance_path=str(tmp_path), tool_deps=tool_deps)
+    stream._init_settings_ui_if_needed()
+
+    initial = _rpc_call(app, "wake.get")["result"]
+    assert initial["enabled"] is False
+    assert initial["state"] == "disabled"
+
+    # Enable wake word over RPC -> transitions to standby and persists to settings.json.
+    updated = _rpc_call(app, "wake.set", {"enabled": True, "model": "hey_jarvis", "window_s": 25})["result"]
+    assert updated["enabled"] is True
+    assert updated["state"] == "standby"
+    assert updated["window_s"] == 25.0
+    assert (
+        read_settings(tmp_path).wake_word
+        == WakeWordSettings(enabled=True, model="hey_jarvis", window_s=25.0).to_dict()
+    )
+
+    # Manual wake / standby transitions show up in conversation history notes.
+    assert _rpc_call(app, "wake.wake")["result"]["state"] == "awake"
+    assert _rpc_call(app, "wake.standby")["result"]["state"] == "standby"
+    events = _rpc_call(app, "conversation.history")["result"]["events"]
+    wake_notes = [
+        e["params"]["text"] for e in events if e["method"] == "conversation.note" and e["params"]["kind"] == "wake"
+    ]
+    assert "awake (the page)" in wake_notes
+    assert "standby (the page)" in wake_notes
+
+    # Upload a custom ONNX model over HTTP, then delete it over RPC.
+    fake_session = MagicMock()
+    fake_session.get_inputs.return_value = [SimpleNamespace(name="x", shape=[1, 16, 96])]
+    fake_session.get_outputs.return_value = [SimpleNamespace(name="y", shape=[1, 1])]
+    monkeypatch.setattr(oww_mod.ort, "InferenceSession", lambda *_a, **_k: fake_session)
+
+    client = TestClient(app)
+    bad = client.post("/api/wake-word/models?filename=bad.txt", content=b"nope")
+    assert bad.status_code == 400
+
+    ok = client.post("/api/wake-word/models?filename=hey_reachy.onnx", content=b"valid-onnx")
+    assert ok.status_code == 201
+    assert ok.json()["model"]["id"] == "hey_reachy"
+    assert (tmp_path / "wake_words" / "hey_reachy.onnx").is_file()
+
+    after_delete = _rpc_call(app, "wake.delete_model", {"model": "hey_reachy"})["result"]
+    assert all(m["id"] != "hey_reachy" for m in after_delete["models"])

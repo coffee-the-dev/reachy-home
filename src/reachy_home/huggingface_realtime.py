@@ -887,6 +887,24 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         """Whether quiet mode is on: nothing heard reaches the model and nothing it would say is played."""
         return self.deps.quiet is not None and self.deps.quiet.enabled
 
+    def _is_wake_standby(self) -> bool:
+        """Whether wake word mode is active and waiting in standby."""
+        return self.deps.wake_word is not None and self.deps.wake_word.in_standby
+
+    async def _append_audio_buffer(self, connection: Any, samples: NDArray[np.int16]) -> None:
+        """Send one PCM chunk to the realtime websocket, aborting if the write stalls."""
+        try:
+            audio_message = base64.b64encode(samples.tobytes()).decode("utf-8")
+            await asyncio.wait_for(connection.input_audio_buffer.append(audio=audio_message), AUDIO_SEND_TIMEOUT_S)
+        except TimeoutError:
+            # On a dead link the socket buffer fills, and every send, the websocket
+            # keepalive ping included, then waits for it to drain: without this the
+            # drop only surfaces once TCP gives up.
+            logger.warning("Realtime audio send stuck for %.0f s; dropping the connection", AUDIO_SEND_TIMEOUT_S)
+            _abort_realtime_connection(connection)
+        except Exception as e:
+            logger.debug("Dropping audio frame: connection not ready (%s)", e)
+
     def _quiet_for(self) -> float:
         """Return how long the conversation has heard and said nothing, in seconds; 0 while the robot speaks."""
         if self.deps.movement_manager.is_speaking():
@@ -1010,6 +1028,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
     async def _send_startup_greeting_prompt(self) -> None:
         """Prompt the model to open the conversation once the session is ready."""
         if self._startup_greeting_sent or not self.connection:
+            return
+        if self.deps.wake_word is not None and self.deps.wake_word.settings.enabled:
+            # Wake word mode starts silently in standby until woken.
+            self._startup_greeting_sent = True
             return
 
         greeting_prompt = get_session_greeting_prompt().strip()
@@ -1334,6 +1356,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         continue
                     if event.type == "input_audio_buffer.speech_started":
                         self._mark_activity("user_speech_started")
+                        if self.deps.wake_word is not None:
+                            self.deps.wake_word.note_activity()
                         self._turn_user_done_at = None
                         self._turn_response_created_at = None
                         self._turn_first_audio_at = None
@@ -1345,6 +1369,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
 
                     if event.type == "input_audio_buffer.speech_stopped":
                         self._mark_activity("user_speech_stopped")
+                        if self.deps.wake_word is not None:
+                            self.deps.wake_word.note_activity()
                         self._set_listening(server=False)
                         logger.debug("User speech stopped - server will auto-commit with VAD")
 
@@ -1382,6 +1408,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                                 await self.connection.response.cancel(response_id=event.response.id)
                             except (ConnectionClosed, httpx.HTTPError, OSError) as exc:
                                 logger.warning("Quiet mode: failed to cancel a reply: %s", exc)
+                        elif self.deps.wake_word is not None:
+                            # A proactive reply (such as a sight greeting) opens the follow-up window for an answer.
+                            self.deps.wake_word.open_window("response")
                         if self._turn_user_done_at is not None and self._turn_response_created_at is None:
                             self._turn_response_created_at = time.perf_counter()
                             delta_ms = (self._turn_response_created_at - self._turn_user_done_at) * 1000
@@ -1396,6 +1425,8 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         # Doesn't mean the audio is done playing
                         # Resume tracking for responses that emit no audio (text-only / tool-only).
                         self.deps.movement_manager.set_speaking(False)
+                        if self.deps.wake_word is not None:
+                            self.deps.wake_word.note_activity()
                         self._start_loading_gestures()
                         self._response_done_event.set()
                         self._response_started_or_rejected_event.set()
@@ -1647,22 +1678,36 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             await self._inject_system_event("[Quiet mode is off: you may talk again. Say briefly that you are back.]")
         self._was_quiet = self._is_quiet()
 
+        speaking = self.deps.movement_manager.is_speaking()
+        robot_busy = (
+            speaking
+            or self._active_response_id is not None
+            or self.playback_pending_frames > 0
+            or self.playback_until > time.monotonic()
+            or bool(self._in_flight_tool_calls)
+        )
+
+        wake_word = self.deps.wake_word
+        woke_pre_roll: NDArray[np.int16] | None = None
+        if not self._was_quiet and wake_word is not None and wake_word.settings.enabled:
+            wake_word.tick(busy=robot_busy or self._movement_listening)
+            if wake_word.in_standby:
+                triggered = wake_word.process_audio(sample_rate, audio_frame, speaking=robot_busy)
+                if triggered is not None:
+                    _detection, woke_pre_roll = triggered
+                    self._mark_activity("wake_word_detected")
+
+        gated = self._was_quiet or (wake_word is not None and wake_word.in_standby)
         connection = self.connection
         if connection:
-            # Quiet mode sends silence: nothing said reaches the model, and its turn detection still sees time pass.
-            sent = np.zeros_like(audio_frame) if self._was_quiet else audio_frame
-            # Send to the realtime input buffer (guard against races during reconnect).
-            try:
-                audio_message = base64.b64encode(sent.tobytes()).decode("utf-8")
-                await asyncio.wait_for(connection.input_audio_buffer.append(audio=audio_message), AUDIO_SEND_TIMEOUT_S)
-            except TimeoutError:
-                # On a dead link the socket buffer fills, and every send, the websocket
-                # keepalive ping included, then waits for it to drain: without this the
-                # drop only surfaces once TCP gives up.
-                logger.warning("Realtime audio send stuck for %.0f s; dropping the connection", AUDIO_SEND_TIMEOUT_S)
-                _abort_realtime_connection(connection)
-            except Exception as e:
-                logger.debug("Dropping audio frame: connection not ready (%s)", e)
+            if woke_pre_roll is not None and woke_pre_roll.size > 0:
+                chunk_size = max(1, sample_rate // 10)
+                for offset in range(0, woke_pre_roll.size, chunk_size):
+                    await self._append_audio_buffer(connection, woke_pre_roll[offset : offset + chunk_size])
+            else:
+                # Quiet mode and wake standby send silence so ambient room speech never reaches the model.
+                sent = np.zeros_like(audio_frame) if gated else audio_frame
+                await self._append_audio_buffer(connection, sent)
 
         if self._local_vad is not None:
             if self._local_speech_timeout is not None:
@@ -1698,11 +1743,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                     0.5, lambda: self._set_listening(local=False)
                 )
 
-        speaking = self.deps.movement_manager.is_speaking()
         if quiet is not None and self._was_quiet:
             # Heard only for the wake phrase: no voice identification, nothing kept.
             quiet.hear(sample_rate, audio_frame, self._movement_listening, speaking)
-        elif people is not None:
+        elif people is not None and not gated:
             people.hear(sample_rate, audio_frame, self._movement_listening, speaking)
 
     async def shutdown(self) -> None:

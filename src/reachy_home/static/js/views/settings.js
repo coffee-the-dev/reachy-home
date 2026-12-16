@@ -2,19 +2,26 @@
 
 import {
   applyVoice,
+  deleteWakeWordModel,
   describeError,
   getAttention,
   getCurrentVoice,
   getStatus,
+  getWakeWord,
   listVoices,
   saveBackendConfig,
   saveVoice,
   saveSpeechConfig,
   saveAttention,
+  saveWakeWord,
   setGesturesEnabled,
   setGesturesLevel,
   setIdleMoveWeights,
+  standbyNow,
+  subscribe,
   untilReady,
+  uploadWakeWordModel,
+  wakeNow,
 } from "../api.js";
 import { SHOW_LATENCIES_KEY } from "../constants.js";
 import { h } from "../ui.js";
@@ -44,6 +51,7 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
   const voiceSection = buildVoiceSection();
   const statusSection = buildStatusSection({ navigate });
   const speechSection = buildSpeechSection();
+  const wakeWordSection = buildWakeWordSection({ signal });
   const movementSection = buildMovementSection();
   const attentionSection = buildAttentionSection();
   const developerSection = buildDeveloperSection();
@@ -55,11 +63,12 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
       "header",
       { class: "view-header" },
       h("h1", { class: "view-title" }, "Settings"),
-      h("p", { class: "view-subtitle" }, "Connection, voice, speech behavior, movement, attention, and runtime state for Reachy Mini.")
+      h("p", { class: "view-subtitle" }, "Connection, voice, speech behavior, wake word, movement, attention, and runtime state for Reachy Mini.")
     ),
     connectionSection.element,
     voiceSection.element,
     speechSection.element,
+    wakeWordSection.element,
     movementSection.element,
     attentionSection.element,
     statusSection.element,
@@ -70,6 +79,7 @@ export async function mountSettingsView({ outlet, signal, navigate }) {
   await Promise.all([
     refreshStatus({ statusSection, connectionSection, speechSection, movementSection, signal }),
     refreshVoices({ voiceSection, signal }),
+    refreshWakeWord({ wakeWordSection, signal }),
     refreshAttention({ attentionSection, signal }),
   ]);
 }
@@ -355,6 +365,246 @@ function buildSpeechSection() {
       localVad.disabled = false;
       localBargeIn.disabled = !localVad.checked;
       submitButton.disabled = false;
+    },
+  };
+}
+
+function buildWakeWordSection({ signal }) {
+  const enabled = h("input", { type: "checkbox", name: "wake_enabled", disabled: "disabled" });
+  const modelSelect = h(
+    "select",
+    { class: "settings-select", name: "wake_model", disabled: "disabled" },
+    h("option", { value: "" }, "Loading models…")
+  );
+  const thresholdInput = h("input", {
+    type: "number", name: "wake_threshold", inputmode: "decimal", class: "settings-input",
+    min: "0.05", max: "0.99", step: "0.05", value: "0.5", disabled: "disabled",
+  });
+  const windowInput = h("input", {
+    type: "number", name: "wake_window_s", inputmode: "decimal", class: "settings-input",
+    min: "0", max: "600", step: "1", value: "20", disabled: "disabled",
+  });
+  const cooldownInput = h("input", {
+    type: "number", name: "wake_cooldown_s", inputmode: "decimal", class: "settings-input",
+    min: "0", max: "10", step: "0.5", value: "1.5", disabled: "disabled",
+  });
+  const stateLine = h("p", { class: "settings-hint" }, "");
+  const status = h("p", { class: "settings-status", role: "status", "aria-live": "polite" });
+  const submitButton = h("button", { type: "submit", class: "btn btn--primary", disabled: "disabled" }, "Save wake word settings");
+  const manualToggle = h("button", { type: "button", class: "btn btn--secondary", hidden: "hidden" }, "Wake now");
+
+  const uploadInput = h("input", { type: "file", accept: ".onnx", class: "settings-input" });
+  const uploadButton = h("button", { type: "button", class: "btn btn--secondary" }, "Upload .onnx");
+  const customList = h("div", { class: "settings-form" });
+  const customPanel = h(
+    "details",
+    { class: "settings-subsection" },
+    h("summary", {}, "Custom openWakeWord models"),
+    h("p", { class: "settings-hint" },
+      "Upload custom-trained openWakeWord .onnx files (or drop them into the instance wake_words/ folder)."),
+    h("div", { class: "settings-field-row" }, uploadInput, uploadButton),
+    customList
+  );
+
+  const form = h(
+    "form",
+    { class: "settings-form" },
+    h(
+      "label",
+      { class: "settings-toggle" },
+      enabled,
+      h("span", {},
+        h("strong", {}, "Require wake word"),
+        h("span", { class: "settings-hint" },
+          "Keep microphone audio out of the conversation until the wake word is heard, then stay open for follow-ups. Attention, idle moves and sight greetings stay active."))
+    ),
+    h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, "Wake word model (openWakeWord)"), modelSelect),
+    h(
+      "div",
+      { class: "settings-field-row" },
+      h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, "Threshold"), thresholdInput),
+      h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, "Follow-up window (s)"), windowInput),
+      h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, "Cooldown (s)"), cooldownInput)
+    ),
+    stateLine,
+    h("div", { class: "settings-actions" }, submitButton, manualToggle),
+    customPanel,
+    status
+  );
+  const element = h("section", { class: "settings-section" }, h("h2", { class: "settings-section-title" }, "Wake word"), form);
+
+  let latest = null;
+  let dirty = false;
+
+  const syncFieldsDisabled = () => {
+    const off = !enabled.checked;
+    modelSelect.disabled = off;
+    thresholdInput.disabled = off;
+    windowInput.disabled = off;
+    cooldownInput.disabled = off;
+  };
+  enabled.addEventListener("change", () => { dirty = true; syncFieldsDisabled(); });
+  for (const input of [modelSelect, thresholdInput, windowInput, cooldownInput]) {
+    input.addEventListener("change", () => { dirty = true; });
+  }
+
+  const renderStateLine = (payload) => {
+    const activeLabel = (payload.models || []).find((m) => m.id === payload.model)?.label || payload.model;
+    const stateLabels = {
+      disabled: "Always listening (wake word off)",
+      standby: `Standby · waiting for "${activeLabel}"`,
+      awake: payload.window_remaining_s != null ? `Awake · ${payload.window_remaining_s} s follow-up left` : "Awake",
+    };
+    const err = payload.error ? ` · Error: ${payload.error}` : "";
+    stateLine.textContent = `Now: ${stateLabels[payload.state] || payload.state}${err}`;
+    manualToggle.hidden = !payload.enabled;
+    manualToggle.textContent = payload.state === "awake" ? "Return to standby" : "Wake now";
+  };
+
+  const renderCustomModels = (payload) => {
+    customList.replaceChildren();
+    const custom = (payload.models || []).filter((m) => m.source === "custom");
+    if (!custom.length) {
+      customList.append(h("p", { class: "settings-hint" }, "No custom models uploaded yet."));
+      return;
+    }
+    for (const model of custom) {
+      const inUse = payload.enabled && payload.model === model.id;
+      const removeButton = h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn--secondary",
+          disabled: inUse ? "disabled" : null,
+          title: inUse ? "Switch models or disable wake word before deleting" : "Delete custom model",
+        },
+        "Delete"
+      );
+      removeButton.addEventListener("click", async () => {
+        removeButton.disabled = true;
+        status.classList.remove("is-error");
+        status.textContent = `Deleting ${model.label}…`;
+        try {
+          show(await deleteWakeWordModel(model.id), { force: true });
+          status.textContent = `Deleted ${model.label}.`;
+        } catch (error) {
+          status.textContent = `Failed to delete: ${describeError(error)}`;
+          status.classList.add("is-error");
+          removeButton.disabled = false;
+        }
+      });
+      customList.append(
+        h("div", { class: "settings-actions" }, h("span", { class: "settings-label" }, `${model.label} (${model.id}.onnx)`), removeButton)
+      );
+    }
+  };
+
+  const show = (payload, { force = false } = {}) => {
+    latest = payload;
+    renderStateLine(payload);
+    renderCustomModels(payload);
+    if (!dirty || force) {
+      enabled.checked = Boolean(payload.enabled);
+      enabled.disabled = false;
+      const models = payload.models || [];
+      modelSelect.replaceChildren();
+      for (const model of models) {
+        const tag = model.source === "custom" ? "custom" : model.cached ? "ready" : "downloads on enable";
+        const option = h("option", { value: model.id }, `${model.label} (${tag})`);
+        if (model.id === payload.model) option.selected = true;
+        modelSelect.append(option);
+      }
+      if (payload.model && !models.some((m) => m.id === payload.model)) {
+        const extra = h("option", { value: payload.model, selected: "selected" }, payload.model);
+        modelSelect.append(extra);
+      }
+      thresholdInput.value = String(payload.threshold);
+      windowInput.value = String(payload.window_s);
+      cooldownInput.value = String(payload.cooldown_s);
+      syncFieldsDisabled();
+      submitButton.disabled = false;
+      dirty = false;
+    }
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submitButton.disabled) return;
+    submitButton.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    status.classList.remove("is-error");
+    status.textContent = enabled.checked ? "Saving and loading model…" : "Saving…";
+    try {
+      const result = await saveWakeWord({
+        enabled: enabled.checked,
+        model: modelSelect.value,
+        threshold: Number(thresholdInput.value),
+        window_s: Number(windowInput.value),
+        cooldown_s: Number(cooldownInput.value),
+      });
+      show(result, { force: true });
+      status.textContent = result.enabled ? "Saved. Listening for wake word." : "Saved. Wake word off.";
+    } catch (error) {
+      status.textContent = `Failed to save: ${describeError(error)}`;
+      status.classList.add("is-error");
+    } finally {
+      submitButton.disabled = false;
+      form.removeAttribute("aria-busy");
+    }
+  });
+
+  manualToggle.addEventListener("click", async () => {
+    if (!latest) return;
+    manualToggle.disabled = true;
+    status.classList.remove("is-error");
+    try {
+      const result = latest.state === "awake" ? await standbyNow() : await wakeNow();
+      show(result);
+    } catch (error) {
+      status.textContent = `Failed: ${describeError(error)}`;
+      status.classList.add("is-error");
+    } finally {
+      manualToggle.disabled = false;
+    }
+  });
+
+  uploadButton.addEventListener("click", async () => {
+    const file = uploadInput.files?.[0];
+    if (!file) {
+      status.textContent = "Choose a .onnx file first.";
+      status.classList.add("is-error");
+      return;
+    }
+    uploadButton.disabled = true;
+    status.classList.remove("is-error");
+    status.textContent = `Uploading ${file.name}…`;
+    try {
+      const result = await uploadWakeWordModel(file);
+      uploadInput.value = "";
+      if (result.wake) show(result.wake, { force: true });
+      if (result.model?.id) {
+        modelSelect.value = result.model.id;
+        dirty = true;
+      }
+      status.textContent = `Uploaded ${result.model?.label || file.name}. Save settings to use it.`;
+    } catch (error) {
+      status.textContent = `Upload failed: ${describeError(error)}`;
+      status.classList.add("is-error");
+    } finally {
+      uploadButton.disabled = false;
+    }
+  });
+
+  const unsubscribe = subscribe("wake.changed", (payload) => {
+    if (!signal.aborted) show(payload);
+  });
+  signal.addEventListener("abort", unsubscribe, { once: true });
+
+  return {
+    element,
+    show,
+    showUnavailable(error) {
+      stateLine.textContent = `Wake word settings unavailable: ${describeError(error)}`;
     },
   };
 }
@@ -821,5 +1071,14 @@ async function refreshAttention({ attentionSection, signal }) {
     if (!signal.aborted) attentionSection.show(payload);
   } catch (error) {
     if (!signal.aborted) attentionSection.showUnavailable(error);
+  }
+}
+
+async function refreshWakeWord({ wakeWordSection, signal }) {
+  try {
+    const payload = await untilReady(getWakeWord, signal);
+    if (!signal.aborted) wakeWordSection.show(payload);
+  } catch (error) {
+    if (!signal.aborted) wakeWordSection.showUnavailable(error);
   }
 }

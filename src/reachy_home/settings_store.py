@@ -49,6 +49,7 @@ class AppSettings:
     gestures_level: str | None = None
     idle_move_weights: dict[str, float] | None = None
     attention: dict[str, Any] | None = None
+    wake_word: dict[str, Any] | None = None
 
 
 def _settings_path(instance_path: str | Path | None) -> Path | None:
@@ -135,6 +136,7 @@ def _read_unlocked(path: Path | None) -> AppSettings:
         gestures_level=normalize_gestures_level(payload.get("gestures_level")),
         idle_move_weights=_idle_move_weights(payload, path),
         attention=payload["attention"] if isinstance(payload.get("attention"), dict) else None,
+        wake_word=payload["wake_word"] if isinstance(payload.get("wake_word"), dict) else None,
     )
 
 

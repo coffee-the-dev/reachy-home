@@ -512,6 +512,7 @@ _INSTANCE_DATA_NAMES = (
     "settings.json",
     "profile_toolsets.json",
     "user_personalities",
+    "wake_words",
 )
 
 

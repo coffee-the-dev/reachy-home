@@ -62,6 +62,7 @@ from reachy_home.language_routes import LanguageScope, register_language_methods
 from reachy_home.attention_routes import register_attention_methods
 from reachy_home.startup_settings import read_startup_settings, write_startup_settings
 from reachy_home.tools.core_tools import ToolDependencies, initialize_tools
+from reachy_home.wake_word_routes import register_wake_word_methods
 from reachy_home.nfc_daemon_client import NO_BOARD
 from reachy_home.tool_space_routes import register_tool_space_methods
 from reachy_home.personality_routes import (
@@ -888,8 +889,8 @@ class LocalStream:
 
         def _on_activity(event: dict[str, Any]) -> None:
             rpc.broadcast_threadsafe("activity.event", event)
-            # Tool calls and quiet mode also read as part of the conversation.
-            if event["kind"] in ("tool", "quiet"):
+            # Tool calls, quiet mode, and wake transitions also read as part of the conversation.
+            if event["kind"] in ("tool", "quiet", "wake"):
                 self._publish_conversation_event("conversation.note", {"kind": event["kind"], "text": event["text"]})
 
         activity.listen(_on_activity)
@@ -982,6 +983,22 @@ class LocalStream:
                     logger.exception("Failed to register people methods; the People page will be unavailable")
             if self._tool_deps.quiet is not None:
                 self._register_quiet_methods(rpc, self._tool_deps.quiet)
+            if self._tool_deps.wake_word is not None:
+                try:
+
+                    async def _interrupt_for_standby() -> None:
+                        if self.handler._is_connected():
+                            await self._run_on_stream_loop(self.handler.interrupt())
+
+                    register_wake_word_methods(
+                        rpc,
+                        self._tool_deps.wake_word,
+                        lambda values: self._save_settings(AppSettings(wake_word=values)),
+                        interrupt=_interrupt_for_standby,
+                        app=settings_app,
+                    )
+                except Exception:
+                    logger.exception("Failed to register wake word methods; wake word settings will be unavailable")
 
         try:
             self._init_rfid_controller(rpc)

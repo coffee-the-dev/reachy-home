@@ -129,18 +129,14 @@ If you change dependencies, keep `uv.lock` in sync by running `uv lock` (CI vali
 
 ## Continuous integration
 
-`.github/workflows/` holds eight live, load-bearing workflows. The first four gate every PR. The local gate above mirrors them, so green locally means green CI.
+`.github/workflows/` holds four live, load-bearing workflows that gate every PR. The local gate above mirrors them, so green locally means green CI.
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
-| **Ruff** (`lint.yml`) | push, PR | `ruff check` + format |
-| **Type check** (`typecheck.yml`) | push, PR | `mypy` strict |
+| **Ruff** (`lint.yml`) | push to `main`, PR | `ruff check` + format |
+| **Type check** (`typecheck.yml`) | push to `main`, PR | `mypy` strict |
 | **Pytest** (`pytest.yml`) | PR, push to `main` | tests on Linux, macOS, Windows |
 | **uv.lock check** (`uv-lock-check.yml`) | PR | `uv.lock` matches `pyproject.toml` |
-| **Allure Report** (`allure.yml`) | push to `main`, manual | publishes test and coverage reports to GitHub Pages |
-| **Release** (`release.yml`) | manual | patch / minor release: bumps, tags, syncs the Space, AI release notes, see `RELEASE.md` |
-| **Sync to HF Space** (`sync-hf-space.yml`) | called by Release, manual | mirrors a release tag to the Hugging Face Space |
-| **PR Preview** (`pr-hf-space-preview.yml`) | PR | spins up a private preview Space per PR |
 
 ---
 

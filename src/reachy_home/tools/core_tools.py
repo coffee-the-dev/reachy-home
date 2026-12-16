@@ -15,6 +15,7 @@ from dataclasses import field, dataclass
 from reachy_mini import ReachyMini
 from reachy_home.quiet import QuietMode
 from reachy_home.config import config, list_tool_module_names
+from reachy_home.wake_word import WakeWordController
 from reachy_home.mcp_client import McpToolTimeoutError, McpToolInvocationError
 from reachy_home.tool_spaces import build_remote_client, read_installed_tool_spaces
 from reachy_home.profile_store import DEFAULT_PROFILE_NAME
@@ -48,6 +49,7 @@ class ToolDependencies:
     attention: Any | None = None  # AttentionController from attention/controller.py
     people: Any | None = None  # People from people/service.py
     quiet: QuietMode | None = None
+    wake_word: WakeWordController | None = None
     # NFC accessory reader (injected at runtime by console.py)
     nfc_client: Any | None = None  # NfcDaemonClient
     blank_tag_present: bool = False  # True while a blank NFC tag is on the reader

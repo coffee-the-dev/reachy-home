@@ -18,6 +18,7 @@ import reachy_home.huggingface_realtime as hf_mod
 from reachy_home.quiet import QuietMode
 from reachy_home.config import config, get_default_voice, refresh_runtime_config_from_env
 from reachy_home.streaming import AdditionalOutputs
+from reachy_home.wake_word import WakeDetection, WakeWordSettings, WakeWordController
 from reachy_home.profile_voices import write_profile_voice_override
 from reachy_home.tools.core_tools import ToolDependencies
 from reachy_home.conversation_handler import VADStatus
@@ -198,6 +199,105 @@ async def test_quiet_mode_sends_silence_and_hears_only_for_the_wake_phrase() -> 
     assert last_sent() == microphone.tobytes()
     people.hear.assert_called_once()
     handler.connection.conversation.item.create.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_wake_word_gates_audio_skips_startup_greeting_and_flushes_pre_roll(tmp_path: Path) -> None:
+    """Wake word standby skips startup greeting, sends silence until woken, flushes pre-roll, and keeps sight greetings."""
+    now = [50.0]
+
+    class _StubDetector:
+        def __init__(self) -> None:
+            self.last_score = 0.0
+            self.trigger = False
+
+        def process(self, audio: np.ndarray, sample_rate: int) -> WakeDetection | None:
+            if self.trigger:
+                self.last_score = 0.9
+                return WakeDetection(model="hey_jarvis", score=0.9)
+            return None
+
+        def set_threshold(self, threshold: float) -> None:
+            pass
+
+        def reset(self) -> None:
+            self.last_score = 0.0
+
+    detector = _StubDetector()
+    wake_word = WakeWordController(
+        WakeWordSettings(enabled=True, model="hey_jarvis", window_s=10.0),
+        instance_path=tmp_path,
+        detector_factory=lambda _s, _d: detector,
+        clock=lambda: now[0],
+    )
+    people = MagicMock(recording=False)
+    movement = MagicMock()
+    movement.is_speaking.return_value = False
+    handler = HuggingFaceRealtimeHandler(
+        ToolDependencies(reachy_mini=MagicMock(), movement_manager=movement, people=people, wake_word=wake_word)
+    )
+    handler.connection = AsyncMock()
+
+    # Startup greeting is skipped when wake word mode is enabled.
+    await handler._send_startup_greeting_prompt()
+    handler.connection.conversation.item.create.assert_not_awaited()
+
+    # In standby, mic audio sends silence and does not run voice ID.
+    frame_a = np.full(800, 123, dtype=np.int16)
+    await handler.receive((16000, frame_a))
+    sent_standby = base64.b64decode(handler.connection.input_audio_buffer.append.await_args.kwargs["audio"])
+    assert sent_standby == np.zeros(800, dtype=np.int16).tobytes()
+    people.hear.assert_not_called()
+
+    # Sight greetings still flow in standby (only quiet mode blocks system events).
+    await handler._inject_system_event("[Alex walked up. Greet them.]")
+    handler.connection.conversation.item.create.assert_awaited_once()
+
+    # Triggering the wake word flushes the buffered pre-roll (frame_a + frame_b) and opens normal streaming.
+    handler.connection.input_audio_buffer.append.reset_mock()
+    detector.trigger = True
+    frame_b = np.full(800, 456, dtype=np.int16)
+    await handler.receive((16000, frame_b))
+    flushed = b"".join(
+        base64.b64decode(call.kwargs["audio"]) for call in handler.connection.input_audio_buffer.append.await_args_list
+    )
+    assert flushed == np.concatenate((frame_a, frame_b)).tobytes()
+    assert wake_word.state == "awake"
+    people.hear.assert_called_once()
+
+    # After window_s of quiet, receive() returns to standby and resumes sending silence.
+    now[0] = 61.0
+    detector.trigger = False
+    await handler.receive((16000, frame_a))
+    assert wake_word.state == "standby"
+    sent_again = base64.b64decode(handler.connection.input_audio_buffer.append.await_args.kwargs["audio"])
+    assert sent_again == np.zeros(800, dtype=np.int16).tobytes()
+
+
+@pytest.mark.asyncio
+async def test_quiet_mode_takes_precedence_over_wake_word(tmp_path: Path) -> None:
+    """While quiet mode is on, a wake word cannot wake the conversation."""
+    detector = MagicMock(last_score=0.0)
+    detector.process.return_value = WakeDetection(model="hey_jarvis", score=0.95)
+    wake_word = WakeWordController(
+        WakeWordSettings(enabled=True),
+        instance_path=tmp_path,
+        detector_factory=lambda _s, _d: detector,
+    )
+    quiet = QuietMode(AsyncMock())
+    quiet.hear = MagicMock()  # type: ignore[method-assign]
+    quiet.set(True, "test")
+    movement = MagicMock()
+    movement.is_speaking.return_value = False
+    handler = HuggingFaceRealtimeHandler(
+        ToolDependencies(reachy_mini=MagicMock(), movement_manager=movement, quiet=quiet, wake_word=wake_word)
+    )
+    handler.connection = AsyncMock()
+
+    await handler.receive((16000, np.full(800, 500, dtype=np.int16)))
+    assert wake_word.in_standby
+    detector.process.assert_not_called()
+    quiet.hear.assert_called_once()
 
 
 @pytest.mark.asyncio
