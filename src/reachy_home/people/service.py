@@ -131,7 +131,8 @@ class People:
 
     def hear(self, rate: int, frame: NDArray[np.int16], listening: bool, speaking: bool) -> None:
         """Take one mono microphone frame of the conversation, on its event loop."""
-        self._recorder.feed(rate, frame, listening, speaking)
+        if self._client.configured:
+            self._recorder.feed(rate, frame, listening, speaking)
 
     def see(self, name: str) -> None:
         """Note that the person followed is ``name``; any thread, cheap enough for every tick."""

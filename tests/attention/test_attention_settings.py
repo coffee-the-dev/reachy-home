@@ -23,6 +23,13 @@ def test_invalid_values_are_refused(values: dict) -> None:
         AttentionSettings.from_dict(values)
 
 
+def test_the_detect_service_can_be_cleared() -> None:
+    """An empty URL turns the camera stream off; it is also the default, so the settings form can save it."""
+    configured = AttentionSettings(detect_url="wss://gateway.example.com/v1/detect/stream")
+
+    assert AttentionSettings.from_dict({"detect_url": " "}, configured) == AttentionSettings()
+
+
 def test_unusable_stored_settings_fall_back_to_the_defaults() -> None:
     """A hand-broken settings.json cannot stop the app."""
     assert AttentionSettings.from_stored({"idle_scan_range_deg": "wide"}) == AttentionSettings()

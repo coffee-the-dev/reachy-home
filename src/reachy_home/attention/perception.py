@@ -154,8 +154,11 @@ class DetectionStream:
         while not self._stop.is_set():
             settings = self._settings()
             camera = self._robot.media.camera
-            if not settings.tracking_enabled or camera is None:
-                self.state = "off" if camera is not None else "no camera"
+            if not settings.tracking_enabled or camera is None or not settings.detect_url:
+                if camera is None:
+                    self.state = "no camera"
+                else:
+                    self.state = "not configured" if settings.tracking_enabled else "off"
                 self._stop.wait(0.5)
                 continue
             self._restart.clear()

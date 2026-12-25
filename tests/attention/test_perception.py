@@ -1,10 +1,14 @@
 import math
+import time
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
 from reachy_mini.utils import create_head_pose
-from reachy_home.attention.perception import LOOK_BELOW_RAD, sound_yaw, sightings_in
+from reachy_home.attention import perception
+from reachy_home.attention.settings import AttentionSettings
+from reachy_home.attention.perception import LOOK_BELOW_RAD, DetectionStream, sound_yaw, sightings_in
 
 
 K = np.array([[500.0, 0.0, 320.0], [0.0, 500.0, 240.0], [0.0, 0.0, 1.0]])
@@ -22,6 +26,22 @@ def detection(box: tuple[float, float, float, float], keypoints: list | None = N
     if keypoints is not None:
         found["keypoints"] = keypoints
     return found
+
+
+def test_without_a_detect_service_no_frame_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default settings follow people but name no service: the stream says so and never connects."""
+    connect = MagicMock()
+    monkeypatch.setattr(perception, "connect", connect)
+    stream = DetectionStream(MagicMock(), AttentionSettings, MagicMock())
+
+    stream.start()
+    deadline = time.monotonic() + 2.0
+    while stream.state == "off" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    stream.stop()
+
+    assert stream.state == "not configured"
+    connect.assert_not_called()
 
 
 def test_a_person_left_of_center_is_to_the_left_and_seen_from_the_turned_head() -> None:

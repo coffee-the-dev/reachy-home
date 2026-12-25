@@ -234,7 +234,7 @@ function buildCameraPanel() {
       const tone = detector.state === "connected" ? "ok" : settings.tracking_enabled ? "warn" : undefined;
       rows(list, [
         ["Detector", detector.state, tone],
-        ["Service", `${settings.detect_model} · ${settings.detect_url}`],
+        ["Service", settings.detect_url ? `${settings.detect_model} · ${settings.detect_url}` : "Not set (Settings → Attention)"],
         ["Rate", `${detector.fps.toFixed(1)} fps of ${settings.detect_fps} · ${detector.frames} frames`],
         detector.round_trip_ms != null && ["Latency", `${detector.round_trip_ms.toFixed(0)} ms round trip, ${detector.server_ms != null ? detector.server_ms.toFixed(0) : "-"} ms on the server`],
         detector.answer_age_s != null && ["Last answer", `${secs(detector.answer_age_s)} ago`, detector.answer_age_s > 2 ? "warn" : undefined],

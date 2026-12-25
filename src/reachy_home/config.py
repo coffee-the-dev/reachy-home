@@ -89,7 +89,6 @@ REALTIME_TRANSCRIPTION_LANGUAGE_ENV = "REALTIME_TRANSCRIPTION_LANGUAGE"
 MEMORY_ENABLED_ENV = "REACHY_MINI_MEMORY_ENABLED"
 CAMERA_ENABLED_ENV = "REACHY_MINI_CAMERA_ENABLED"
 INSTANCE_PATH_ENV = "REACHY_MINI_INSTANCE_PATH"
-DEFAULT_IDENTITY_URL = "https://gateway.example.com"
 HF_LOCAL_CONNECTION_MODE = "local"
 HF_DEPLOYED_CONNECTION_MODE = "deployed"
 HF_REALTIME_SESSION_PROXY_URL = "https://pollen-robotics-reachy-mini-realtime-url.hf.space/session"
@@ -379,7 +378,7 @@ class Config:
     LOCAL_BARGE_IN_ENABLED = _env_flag("LOCAL_BARGE_IN_ENABLED", default=True)
     GESTURES_ENABLED = _env_flag("GESTURES_ENABLED", default=True)
     GESTURES_LEVEL = _env_gestures_level()
-    IDENTITY_URL = os.getenv("IDENTITY_URL") or DEFAULT_IDENTITY_URL
+    IDENTITY_URL = os.getenv("IDENTITY_URL", "")
     HF_TOKEN = os.getenv("HF_TOKEN")  # Optional, falls back to hf auth login if not set
 
     logger.debug(
@@ -500,7 +499,7 @@ def refresh_runtime_config_from_env() -> None:
     config.LOCAL_BARGE_IN_ENABLED = _env_flag("LOCAL_BARGE_IN_ENABLED", default=True)
     config.GESTURES_ENABLED = _env_flag("GESTURES_ENABLED", default=True)
     config.GESTURES_LEVEL = _env_gestures_level()
-    config.IDENTITY_URL = os.getenv("IDENTITY_URL") or DEFAULT_IDENTITY_URL
+    config.IDENTITY_URL = os.getenv("IDENTITY_URL", "")
 
 
 # Files the app writes into its instance directory, migrated once when the

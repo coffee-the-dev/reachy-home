@@ -120,7 +120,7 @@ Copy `.env.example` to `.env` when you want to point Hugging Face at your own lo
 | `REACHY_MINI_APP_TIMEOUT_MINUTES` | Minutes of inactivity before Reachy goes to sleep and the app stops. Defaults to `1440` (one day); set to `0` to disable. |
 | `REACHY_MINI_INSTANCE_PATH` | Directory for this instance's data: long-term memory, user personalities and settings. Defaults to `reachy_home` beside the daemon's own config (`~/.config/reachy_mini` on Linux). On first start it copies the data from `conversation_app`, the folder Pollen's conversation app uses (and this app shared before), or else from inside the installed package where older versions wrote it; the original is left as it was. |
 | `REACHY_MINI_MEMORY_ENABLED` | Long-term memory. When `false`, remembered facts stay on disk but are not injected into the prompt, and the `remember` / `forget` tools decline. Defaults to `true`. |
-| `IDENTITY_URL` | Base URL of the voice (speaker-id) and face recognition services used by [People](#people). Defaults to `https://gateway.example.com`, which needs no key. |
+| `IDENTITY_URL` | Base URL of the voice (speaker-id) and face recognition services used by [People](#people). Unset by default: no voice clips are sent, nobody is recognised by voice, and quiet mode can only be turned off with its switch. |
 | `REACHY_MINI_CAMERA_ENABLED` | Camera tool. `--no-camera` forces it off regardless. Defaults to `true`. |
 | `WAKE_WORD_ENABLED` | Require a wake word before sending microphone audio to the conversation. Defaults to `false`. Editable live in **Settings → Wake word**; see [Wake word](#wake-word). |
 | `WAKE_WORD_MODEL` | Built-in openWakeWord model (`hey_jarvis`, `alexa`, `hey_mycroft`, `hey_rhasspy`) or custom `.onnx` model name in `<instance>/wake_words/`. Defaults to `hey_jarvis`. |
@@ -281,7 +281,7 @@ Motion is limited so a turn can neither jolt the robot nor tip it: the body turn
 | Holding still | The thrash guard tripped: the gaze stays put for 5 s, then rests. |
 | Scanning | Nobody seen or heard and no conversation for `idle_scan_after_s`: the body pans ±`idle_scan_range_deg` at `idle_scan_speed_deg_s` until someone shows up or speaks. It pauses while an emote, idle move or dance plays, so the move plays in one place, then carries on from there. With the scan off, the gaze returns straight ahead after 30 s. |
 
-People are found by a YOLO26 detect service: the app sends camera frames over a WebSocket (`detect_url`, default `wss://gateway.example.com/v1/detect/stream`) and gets person boxes, pose keypoints and tracker IDs back. While it is unreachable the app retries with backoff; sound turning and the idle scan keep working.
+People are found by a YOLO26 detect service: the app sends camera frames over a WebSocket (`detect_url`, for example `wss://gateway.example.com/v1/detect/stream`; unset by default, which sends no frames and follows nobody) and gets person boxes, pose keypoints and tracker IDs back. While it is unreachable the app retries with backoff; sound turning and the idle scan keep working.
 
 **Live diagnostics** (the target icon in the header, `#/attention`) shows what the robot sees, hears and decides. Four times a second: the attention mode, how long it has held it and what ends it (search or sound hold remaining, time until the idle scan); where it aims and where the head and body are now; a top-down view of the body, the gaze, the people and the mic array's direction; the last frame sent to the detect service with every person's box, tracker ID, recognised name, confidence and aim point (filled when it comes from face keypoints), and which were ignored as too weak; detector rate, latency and last error; the mic array's raw reading, the mic level against the noise threshold, and why the last sound did or did not turn the robot. Live, as they happen: the conversation transcript with each response's timings, who said each line (see [People](#people)), and its tool calls and quiet mode changes between the lines; and a timeline of everything the robot did, filterable by kind: sound turns and changes of mode or person, the thrash guard, tool calls and their results, idle moves with the move played, each voice identified (or not) with its score, each recognised face told to the conversation, and each greeting given or skipped with the reason. The attention data is `attention.debug` over `/rpc`, the frame `GET /api/attention/frame.jpg`, the timeline `activity.recent` plus `activity.event` pushes, and the transcript `conversation.history` plus `conversation.transcript`, `conversation.speaker` and `conversation.note` (`kind` "tool" or "quiet", `text`) pushes.
 
@@ -292,7 +292,7 @@ All settings live in **Settings → Attention** (`attention.get` / `attention.se
 | `sound_turn_enabled` | `true` | Turn toward sounds. |
 | `noise_threshold_dbfs` | `-30` | Non-speech sounds louder than this also turn the head. |
 | `tracking_enabled` | `true` | Follow people. The `head_tracking` tool switches this until restart. |
-| `detect_url`, `detect_model` | `wss://gateway.example.com/v1/detect/stream`, `yolo26s-pose` | Detect service and model. |
+| `detect_url`, `detect_model` | unset, `yolo26s-pose` | Detect service and model. |
 | `detect_fps` | `8` | Frames sent per second. |
 | `min_confidence` | `0.5` | Weaker person detections are ignored. |
 | `search_s` | `4` | How long to look for someone who left the frame. |
@@ -303,7 +303,7 @@ All settings live in **Settings → Attention** (`attention.get` / `attention.se
 
 ## People
 
-The robot recognises who is talking and who it is looking at. The heavy models run on a separate server (one service for voices, one for faces), so the robot only uploads short clips and frames; recognition is off the conversation's path and a service that is down never interrupts it (the People page shows which one is unreachable). Both are reached through `IDENTITY_URL`.
+The robot recognises who is talking and who it is looking at. The heavy models run on a separate server (one service for voices, one for faces), so the robot only uploads short clips and frames; recognition is off the conversation's path and a service that is down never interrupts it (the People page shows which one is unreachable). Enrolment and voice recognition use `IDENTITY_URL`; faces are recognised on the `detect_url` stream (see Attention).
 
 - **Voice.** Each utterance the conversation hears (from the speech start, with 0.3 s before it, to the stop; at least 1 s of speech, at most 10 s kept, and never while the robot is speaking) is sent as WAV to `POST /v1/speakers/identify`. The current speaker (name, score, time) is kept, and a `people.speaker` notification goes out over `/rpc` whenever it changes.
 - **Face.** The detect stream is opened with `identify=1`, so each person detection carries the best gallery match (`name`, `name_score` in `attention.debug`). The person attention follows is named when recognised.

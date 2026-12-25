@@ -198,6 +198,19 @@ async def test_identification_failures_do_not_break_the_conversation(harness: Ha
 
 
 @pytest.mark.asyncio
+async def test_without_a_service_no_voice_clip_leaves_the_robot(harness: Harness) -> None:
+    """With no IDENTITY_URL nothing is uploaded or kept, and the People page says why."""
+    harness.people._client = IdentityClient("", httpx.MockTransport(harness.services))
+
+    await harness.utterance()
+    listed = await harness.people.list_people()
+
+    assert harness.services.requests == []
+    assert harness.people.heard() == []
+    assert "IDENTITY_URL" in listed["services"]["voice"]
+
+
+@pytest.mark.asyncio
 async def test_a_followed_face_is_announced_once_per_name(harness: Harness) -> None:
     """The person in view is named when it changes or after 5 minutes, however often attention reports it."""
     for _ in range(20):

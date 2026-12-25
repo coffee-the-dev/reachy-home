@@ -18,7 +18,7 @@ class AttentionSettings:
     # A sound louder than this turns the head even when the mic array does not call it speech.
     noise_threshold_dbfs: float = -30.0
     tracking_enabled: bool = True
-    detect_url: str = "wss://gateway.example.com/v1/detect/stream"
+    detect_url: str = ""  # empty: no camera frames are sent
     detect_model: str = "yolo26s-pose"
     detect_fps: float = 8.0
     min_confidence: float = 0.5
@@ -78,9 +78,12 @@ def _validated(name: str, value: Any, kind: type) -> Any:
         if not low <= value <= high:
             raise ValueError(f"{name} must be between {low:g} and {high:g}")
         return float(value)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{name} must be a non-empty string")
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
     value = value.strip()
-    if name == "detect_url" and not value.startswith(("ws://", "wss://")):
-        raise ValueError("detect_url must start with ws:// or wss://")
+    if name == "detect_url":
+        if value and not value.startswith(("ws://", "wss://")):
+            raise ValueError("detect_url must start with ws:// or wss://")
+    elif not value:
+        raise ValueError(f"{name} must be a non-empty string")
     return value

@@ -28,11 +28,18 @@ class IdentityClient:
     """
 
     def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        """Use the services at ``base_url``; ``transport`` replaces the network in tests."""
+        """Use the services at ``base_url`` (empty: none); ``transport`` replaces the network in tests."""
         self._base_url = base_url.rstrip("/")
         self._transport = transport
 
+    @property
+    def configured(self) -> bool:
+        """Whether there is a service to call."""
+        return bool(self._base_url)
+
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        if not self.configured:
+            raise IdentityError("not configured: set IDENTITY_URL")
         try:
             async with httpx.AsyncClient(base_url=self._base_url, timeout=_TIMEOUT, transport=self._transport) as http:
                 response = await http.request(method, path, **kwargs)
